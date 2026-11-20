@@ -439,12 +439,23 @@ while true; do
     # Рамка без правой границы на строках с данными: эмодзи/кириллица имеют
     # «плавающую» ширину в терминалах, и закрытый бокс всегда разъезжался.
     main_frame=$(
+        # Экран описывает НОДУ, а не один протокол: порт Hysteria здесь больше
+        # не выносится, его место — в карточке протокола. Все движки видны одной
+        # строкой, чтобы менеджер не выглядел «только про Hysteria».
+        case "$hy_status" in 💚*) hy_icon="💚" ;; *) hy_icon="🔴" ;; esac
+        proto_line="HY2 $hy_icon"
+        if declare -F proto_status_line >/dev/null 2>&1; then
+            _pl=$(proto_status_line 2>/dev/null)
+            [ -n "$_pl" ] && proto_line="$proto_line · $_pl"
+        elif declare -F proto_any_enabled >/dev/null 2>&1 && proto_any_enabled; then
+            proto_line="$proto_line · доп. протоколы включены"
+        fi
         echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo "  Hysteria 2 Manager v${MANAGER_VERSION}"
+        echo "  Менеджер ноды v${MANAGER_VERSION}"
         echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo "  Hysteria      : $hy_status ($hy_autostart)"
-        echo "  Сервер        : $CACHED_IP · порт $CACHED_PORT/udp"
-        echo "  SNI/маскировка: $CACHED_SNI · OBFS: $(echo "$CACHED_OBFS" | cut -c1-10)…"
+        echo "  Нода          : $(node_label) · $(node_host)"
+        echo "  Адрес         : $CACHED_IP"
+        echo "  Протоколы     : $proto_line"
         echo "  Пользователи  : $total_count (активных $active_count · онлайн $online_count)"
         if declare -F klimit_down >/dev/null && { [ "$(klimit_down)" -gt 0 ] || [ "$(klimit_up)" -gt 0 ]; } 2>/dev/null; then
             echo "  Лимит скорости: ↓$(klimit_down)/↑$(klimit_up) Мбит на клиента $(klimit_active && echo '💚' || echo '🔴 (не загружен!)')"
