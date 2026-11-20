@@ -44,6 +44,11 @@ setup_caddy() {
     [ -n "$domain" ] || domain=$(node_host)
     [ -n "$domain" ] || return 1
     secret=$(cluster_secret)
+    # Исключённая нода: своего токена нет (cluster_secret пуст). Подставляем
+    # одноразовое случайное значение, которого не знает никто, — тогда старый
+    # общий секрет перестаёт открывать /cluster/*. Пустой матчер был бы хуже:
+    # запрос с пустым заголовком мог бы совпасть.
+    [ -n "$secret" ] || secret=$(pwgen -s 48 1 2>/dev/null)
     mkdir -p "$(dirname "$CADDYFILE")" "$WEBROOT/sub" "$WEBROOT/cluster"
     write_nodepage
 

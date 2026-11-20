@@ -109,7 +109,17 @@ AUTH_SCRIPT="$DATA_DIR/hysteria-auth.sh"
 # файлы. См. lib/sub_links.sh и lib/cluster.sh.
 NODE_CONF="$DATA_DIR/node.conf"            # NODE_NAME / NODE_HOST(домен) / WEBROOT
 CLUSTER_CONF="$DATA_DIR/cluster.conf"      # реестр пиров: строки «name|host»
-CLUSTER_SECRET_FILE="$DATA_DIR/cluster.secret"  # общий секрет кластера (chmod 600)
+CLUSTER_SECRET_FILE="$DATA_DIR/cluster.secret"  # токен ЭТОЙ ноды для кластера (chmod 600)
+# Исключённые из кластера ноды: строки «host|ts» (tombstone, LWW по ts). Нода,
+# которую убрали «на всех», остаётся здесь навсегда: иначе gossip вернул бы её
+# из чужого peers.list на следующей синхронизации. Снять запись можно только
+# осознанным повторным добавлением пира (join/«добавить вручную»). См.
+# cluster_remove_peer_global / cluster_apply_removed в lib/cluster.sh.
+CLUSTER_REMOVED_FILE="$DATA_DIR/cluster.removed"
+# Маркер «эту ноду исключили из кластера». Пока он есть, своего кластерного
+# токена у ноды нет: cluster_secret() возвращает пусто, Caddy не принимает
+# старый общий секрет, синхронизация не идёт. Снимается только новым join.
+CLUSTER_KICK_FILE="$DATA_DIR/cluster.kicked"
 SUBTOKENS_DB="$DATA_DIR/subtokens.db"      # «user:token» — секрет подписки юзера
 SLOTPASS_DB="$DATA_DIR/slotpass.db"        # «user|пароль|токен» — пароль слота (ссылки подписки)
 SLOTMAP_FILE="$DATA_DIR/slotmap.dat"       # «user|слот|ip|ts» — кто занял слот (пишет auth-скрипт)
