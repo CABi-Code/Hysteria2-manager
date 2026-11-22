@@ -300,8 +300,16 @@ class Handler(BaseHTTPRequestHandler):
         «В сети» здесь — подключён к любой ноде (connected_users), а не «двигает
         трафик» как в /v1/online: витрине нужен человек, который сидит с
         включённым клиентом, даже если он в этот момент ничего не качает.
+
+        online_connections — сумма подключений по всем свежим stats, то есть
+        «человек × ноды, к которым он подключён» (P-45). Число людей и число
+        подключений расходятся законно: клиент пингует все серверы подписки.
+        Отдаём оба, чтобы витрина могла показать «9 человек · 15 подключений»
+        и никто не считал это потерей нод.
         """
-        return {"online": len(connected_users()), "traffic_bytes": total_traffic()}
+        return {"online": len(connected_users()),
+                "online_connections": connected_sessions(),
+                "traffic_bytes": total_traffic()}
 
     def h_user(self, name):
         payload = user_payload(need_username(name))

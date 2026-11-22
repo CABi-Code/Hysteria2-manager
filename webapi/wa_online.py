@@ -86,7 +86,13 @@ def user_active_raw(user):
     for name in names:
         if not name.endswith(".stats"):
             continue
-        for line in read_lines(os.path.join(PEERS_DIR, name)):
+        path = os.path.join(PEERS_DIR, name)
+        # Упавшая/отключённая нода не должна держать своего юзера «в сети»
+        # вечно: её кэш перестаёт обновляться, и без этой проверки флаг active
+        # из последнего удачного ответа жил бы до перезапуска webapi.
+        if not _fresh(path, STATS_MAX_AGE):
+            continue
+        for line in read_lines(path):
             parts = line.split("\t")
             if parts and parts[0] == user:
                 if len(parts) >= 7 and parts[6].isdigit() and int(parts[6]) > 0:
@@ -111,7 +117,10 @@ def active_users_raw():
     for name in names:
         if not name.endswith(".stats"):
             continue
-        for line in read_lines(os.path.join(PEERS_DIR, name)):
+        path = os.path.join(PEERS_DIR, name)
+        if not _fresh(path, STATS_MAX_AGE):
+            continue                            # см. user_active_raw
+        for line in read_lines(path):
             parts = line.split("\t")
             if len(parts) >= 7 and parts[0] and parts[6].isdigit() and int(parts[6]) > 0:
                 users.add(parts[0])
@@ -161,6 +170,33 @@ def connected_users():
             if len(p) >= 2 and p[0] and p[1].isdigit() and int(p[1]) > 0:
                 users.add(p[0])
     return users
+
+
+def connected_sessions():
+    """Сколько ВСЕГО подключений к нодам кластера (сумма колонки «online» по
+    свежим stats), а не сколько людей. Один человек, чей клиент пингует все
+    серверы подписки, даёт по подключению на каждой ноде (P-45), поэтому эта
+    цифра всегда ≥ connected_users(). Наружу нужна как пояснение к счётчику
+    витрины: «9 человек · 15 подключений» снимает вопрос «почему не 15», не
+    превращая онлайн людей в сумму сессий.
+
+    Протухшие stats не читаем — те же правила, что у connected_users().
+    """
+    paths = [data_path("self.stats")]
+    try:
+        paths += [os.path.join(PEERS_DIR, n)
+                  for n in os.listdir(PEERS_DIR) if n.endswith(".stats")]
+    except OSError:
+        pass
+    total = 0
+    for path in paths:
+        if not _fresh(path, STATS_MAX_AGE):
+            continue
+        for line in read_lines(path):
+            p = line.split("\t")
+            if len(p) >= 2 and p[0] and p[1].isdigit():
+                total += int(p[1])
+    return total
 
 
 def is_online(user):
