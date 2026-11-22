@@ -95,7 +95,7 @@ build_user_link() {
     # Подпись ОБЯЗАНА быть urlencode: в ней пробелы, «|» и эмодзи, а сырой
     # пробел в URI недопустим — строгий парсер клиента такую ссылку отбросит.
     # Остальные протоколы гоняют тег через тот же _proto_urlenc.
-    declare -F _proto_urlenc >/dev/null 2>&1 && tag=$(_proto_urlenc "$tag")
+    declare -F sub_frag >/dev/null 2>&1 && tag=$(sub_frag "$tag" "$(sub_desc_for HY2)")
     printf 'hysteria2://%s:%s@%s:%s/?obfs=salamander&obfs-password=%s&sni=%s%s#%s' \
         "$user" "$pass" "$ip" "$port" "$obfs" "$sni" "$insec" "$tag"
 }
@@ -140,7 +140,7 @@ build_user_all_links() {
           sub(/\/.*/,"",s)          # оставить user:pass@host:port
           n=split(s,p,"@"); hp=p[n] # host:port = после ПОСЛЕДНЕГО @
           if (!seen[hp]++) print $0
-        }' | sub_prefer_sort "$user"
+        }' | sub_order_links | sub_prefer_sort "$user"
 }
 
 # Токен подписки юзера (создаёт при отсутствии). Высокоэнтропийный — он и есть
@@ -328,6 +328,41 @@ sub_filter_protocols() {   # user
     fi
 }
 
+# Единый порядок серверов во всей подписке: host → протокол → порт. Без него
+# каждая нода собирала список в своём порядке (свои ключи первыми, потом чужие
+# манифесты как лёг глоб), и один и тот же юзер видел РАЗНЫЙ порядок серверов в
+# зависимости от того, к какой ноде его подсоединил клиент. «Сервер по
+# умолчанию» — это первая строка подписки (см. sub_prefer_sort), поэтому
+# нестабильный порядок выглядел как неработающий выбор.
+# Сортировка ДО sub_prefer_sort: выбранный ключ всё равно поднимается наверх,
+# а остальные идут одинаково на всех нодах. Схемы одного хоста различаются
+# рангом, чтобы HY2/VLESS/Trojan/SS/TUIC не перемешивались портом.
+sub_order_links() {   # stdin → stdout
+    awk '
+        {
+          scheme = tolower(substr($0, 1, index($0, "://") - 1))
+          s = $0
+          sub(/^[^\/]*\/\//, "", s)
+          sub(/[\/?#].*/, "", s)          # убрать путь/квери/фрагмент
+          n = split(s, p, "@"); hp = p[n] # host:port — после ПОСЛЕДНЕГО @
+          host = hp; port = ""
+          if (host ~ /^\[/) {             # IPv6-литерал [::1]:443
+            i = index(host, "]")
+            if (i) { port = substr(host, i + 1); sub(/^:/, "", port); host = substr(host, 1, i) }
+          } else if (host ~ /:/) {
+            port = host; sub(/^.*:/, "", port); sub(/:.*/, "", host)
+          }
+          if (port !~ /^[0-9]+$/) port = 0
+          rank = 9
+          if      (scheme == "hysteria2") rank = 1
+          else if (scheme == "vless")     rank = 2
+          else if (scheme == "trojan")    rank = 3
+          else if (scheme == "ss")        rank = 4
+          else if (scheme == "tuic")      rank = 5
+          printf "%s\x1f%02d\x1f%05d\x1f%s\n", tolower(host), rank, port, $0
+        }' | LC_ALL=C sort -t $'\x1f' -k1,1 -k2,2 -k3,3 | cut -d $'\x1f' -f4-
+}
+
 # Предпочитаемый ключ юзера — первой строкой (stdin → stdout, остальной порядок
 # сохраняется). Клиент выбирает сервер позицией в подписке, а не в приложении:
 # часть клиентов (проверено на Happ) при каждом включении берёт верхний ключ и
@@ -474,7 +509,7 @@ regen_user_subscription() {   # user [ip port obfs sni]
                   sub(/\/.*/,"",s)          # убрать путь/квери/фрагмент -> user:pass@host:port
                   n=split(s,p,"@"); hp=p[n]  # host:port = после ПОСЛЕДНЕГО @ (пароль может содержать @)
                   if (!seen[hp]++) print $0
-                }' | sub_prefer_sort "$user"
+                }' | sub_order_links | sub_prefer_sort "$user"
         )
     fi
     # ВАЖНО: пишем подписку под ВСЕ токены юзера (наш + токены пиров). Так
@@ -538,7 +573,8 @@ _subs_inputs_changed() {
     local sig prev=""
     sig=$( { node_online_count
              cat "$USERS_DB" "$DISABLED_FILE" "$NODE_CONF" "${PROTO_CONF:-/dev/null}" \
-                 "$SUBTOKENS_DB" "$CLUSTER_STATE_FILE" "$DEMOS_DB" 2>/dev/null
+                 "$SUBTOKENS_DB" "$CLUSTER_STATE_FILE" "$DEMOS_DB" \
+                 "$USERLIMITS_FILE" 2>/dev/null
              cat "$PEERS_DIR"/*.manifest "$PEERS_DIR"/*.subtokens 2>/dev/null
            } | md5sum 2>/dev/null | cut -d' ' -f1 )
     [ -n "$sig" ] || return 0                  # не смогли посчитать — не рискуем

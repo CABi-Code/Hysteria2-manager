@@ -162,6 +162,34 @@ _render_ph() {   # tmpl user
 
 # Подпись ключа по шаблону для конкретного юзера.
 render_tag()   { _render_ph "$(sub_tag_tmpl)" "$1"; }
+
+# Описание протокола для клиента (Happ показывает его второй строкой под именем
+# сервера). Пишется в #фрагмент ключа как ?serverDescription=<base64> — см.
+# docs/guide/SUB-HEADERS.md. Текст объясняет, ЧЕМ ключ отличается от соседнего,
+# а не повторяет название: у одной ноды в подписке четыре ключа, и «Hysteria2»,
+# «Hysteria2» ничего не говорят. Зависимые параметры берём живые, не хардкод.
+sub_desc_for() {   # HY2|VLESS|VLESS-X|SS22|TUIC|TROJAN
+    case "$1" in
+        HY2)     printf 'Hysteria2 · QUIC/UDP · обфускация salamander' ;;
+        VLESS)   printf 'VLESS + REALITY · TCP + Vision · маскировка под TLS' ;;
+        VLESS-X) printf 'VLESS + REALITY · XHTTP · запасной ключ поверх HTTP/2' ;;
+        SS22)    printf 'Shadowsocks-2022 · %s' "$(proto_ss_method 2>/dev/null)" ;;
+        TUIC)    printf 'TUIC v5 · QUIC/UDP · контроль перегрузки %s' "$(proto_tuic_cc 2>/dev/null)" ;;
+        TROJAN)  printf 'Trojan · WebSocket + TLS · запасной ключ' ;;
+    esac
+}
+
+# #фрагмент ключа: urlencoded подпись + (если есть) описание протокола.
+# base64 — обычный, без URL-обёртки: Happ разбирает значение как base64 и в
+# #фрагменте символы +/= допустимы. Пустое описание — просто подпись, как раньше.
+sub_frag() {   # tag [desc]
+    local tag="$1" desc="${2:-}" b64
+    declare -F _proto_urlenc >/dev/null 2>&1 && tag=$(_proto_urlenc "$tag")
+    [ -n "$desc" ] || { printf '%s' "$tag"; return 0; }
+    b64=$(printf '%s' "$desc" | base64 -w0 2>/dev/null)
+    [ -n "$b64" ] && tag="${tag}?serverDescription=${b64}"
+    printf '%s' "$tag"
+}
 # Название профиля по шаблону для конкретного юзера. {protocol} тут смысла не
 # имеет (профиль один на все протоколы) — вырезаем, чтобы не утёк буквально.
 render_title() { local t; t=$(plan_apply_ph "$(_render_ph "$(sub_title)" "$1")" "$1"); printf '%s' "${t//\{protocol\}/}"; }

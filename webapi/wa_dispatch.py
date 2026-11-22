@@ -262,7 +262,24 @@ def parse_direct_link(uri):
     scheme, _, rest = uri.partition("://")
     scheme = scheme.lower()
     body, _, frag = rest.partition("#")
-    label = urllib.parse.unquote(frag) if frag else None
+    # Фрагмент бывает «подпись?serverDescription=<base64>»: подпись — имя сервера,
+    # описание — вторая строка под ним в Happ (см. docs/guide/SUB-HEADERS.md).
+    # Разделяем ДО unquote: base64 может содержать «+», и decodeURIComponent
+    # превратил бы его в пробел.
+    label_raw, _, desc_raw = frag.partition("?serverDescription=")
+    label = urllib.parse.unquote(label_raw) if label_raw else None
+    description = None
+    if desc_raw:
+        # Принимаем и обычный base64, и base64url: старые/новые ноды и клиенты
+        # кодируют по-разному, а описание — украшение, ронять из-за него ключ нельзя.
+        raw = urllib.parse.unquote(desc_raw).strip()
+        padded = raw + "=" * (-len(raw) % 4)
+        for decode in (base64.urlsafe_b64decode, base64.b64decode):
+            try:
+                description = decode(padded).decode("utf-8").strip() or None
+                break
+            except Exception:
+                continue
     hostpart = body.split("/", 1)[0].split("?", 1)[0]
     hostport = hostpart.rsplit("@", 1)[-1]
     if hostport.startswith("["):            # IPv6-литерал [::1]:443
@@ -277,6 +294,7 @@ def parse_direct_link(uri):
         "host": host,
         "port": port or None,
         "label": label,
+        "description": description,
     }
 
 

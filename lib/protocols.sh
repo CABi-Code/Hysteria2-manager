@@ -914,7 +914,7 @@ proto_build_vless() {   # user pass ip tag
         "$(proto_uuid "$user" "$pass")" "$ip" "$(proto_vless_port)" \
         "$(proto_reality_sni)" "$(proto_reality_pubkey)" "$(proto_reality_shortid)" \
         "$(proto_vless_fp)" "$(_proto_urlenc "$(proto_spx)")" \
-        "$(_proto_urlenc "$tag")"
+        "$(sub_frag "$tag" "$(sub_desc_for VLESS)")"
 }
 proto_build_vlessx() {   # user pass ip tag
     local user="$1" pass="$2" ip="$3" tag="$4"
@@ -931,7 +931,7 @@ proto_build_vlessx() {   # user pass ip tag
         "$(proto_reality_sni)" "$(proto_reality_pubkey)" "$(proto_reality_shortid)" \
         "$(proto_vlessx_fp)" "$(_proto_urlenc "$(proto_xhttp_path)")" \
         "$(proto_xhttp_mode)" "$(_proto_urlenc "$(proto_spx)")" \
-        "$(_proto_urlenc "$tag")"
+        "$(sub_frag "$tag" "$(sub_desc_for VLESS-X)")"
 }
 proto_build_ss() {   # user pass ip tag
     local user="$1" pass="$2" ip="$3" tag="$4" userinfo
@@ -941,7 +941,7 @@ proto_build_ss() {   # user pass ip tag
     # слать оба ключа как "iPSK:uPSK" — иначе сервер не сматчит юзера и рвёт
     # соединение (таймаут на клиенте). Поэтому password = iPSK:uPSK.
     userinfo=$(printf '%s:%s:%s' "$(proto_ss_method)" "$(proto_ipsk)" "$(proto_upsk "$user" "$pass")" | base64 -w0 | tr '+/' '-_' | tr -d '=')
-    printf 'ss://%s@%s:%s#%s' "$userinfo" "$ip" "$(proto_ss_port)" "$(_proto_urlenc "$tag")"
+    printf 'ss://%s@%s:%s#%s' "$userinfo" "$ip" "$(proto_ss_port)" "$(sub_frag "$tag" "$(sub_desc_for SS22)")"
 }
 proto_build_tuic() {   # user pass ip tag
     local user="$1" pass="$2" ip="$3" tag="$4"
@@ -952,7 +952,7 @@ proto_build_tuic() {   # user pass ip tag
         "$(proto_uuid "$user" "$pass")" "$(_proto_urlenc "$pass")" "$ip" "$(proto_tuic_port)" \
         "$(proto_tuic_cc)" "$(proto_tuic_urm)" "$(proto_tuic_alpn)" \
         "$(proto_reality_sni_or_host)" "$(proto_tls_trusted || echo '&allow_insecure=1')" \
-        "$(_proto_urlenc "$tag")"
+        "$(sub_frag "$tag" "$(sub_desc_for TUIC)")"
 }
 
 proto_build_trojan() {   # user pass ip tag
@@ -964,7 +964,7 @@ proto_build_trojan() {   # user pass ip tag
         "$(proto_uuid "$user" "$pass")" "$ip" "$(proto_trojan_port)" \
         "$(_proto_urlenc "$(proto_trojan_ws_path)")" "$(proto_reality_sni_or_host)" \
         "$(proto_tls_trusted || echo '&allowInsecure=1')" \
-        "$(_proto_urlenc "$tag")"
+        "$(sub_frag "$tag" "$(sub_desc_for TROJAN)")"
 }
 
 # SNI для TUIC: серт самоподписанный на CN=домен/ip, поэтому в ссылку кладём хост.
