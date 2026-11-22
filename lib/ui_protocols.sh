@@ -239,7 +239,7 @@ _proto_toggle() {   # name human
         trojan) proto_trojan_enabled && enabled=1 ;;
     esac
     if [ "$enabled" = 1 ]; then
-        local c; ask c "  Выключить $human? (да/нет): "
+        local c; ask c "  Выключить $human? (y)es/(N)o: "
         if is_yes "$c"; then
             proto_disable_protocol "$name"
             echo "  ⚪ $human выключен (сервис остановлен, если больше не нужен)."
@@ -249,7 +249,7 @@ _proto_toggle() {   # name human
             echo "  ⚠️  Подписка не настроена — ключи некуда раздавать. Включите её сначала."
             pause; return
         fi
-        local c; ask c "  Включить $human? Скачает движок и поднимет сервис. (да/нет): "
+        local c; ask c "  Включить $human? Скачает движок и поднимет сервис. (y)es/(N)o: "
         if is_yes "$c"; then
             echo "  ⏳ Устанавливаю и настраиваю..."
             if proto_enable_protocol "$name"; then

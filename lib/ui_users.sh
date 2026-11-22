@@ -49,7 +49,7 @@ user_action_menu() {
                 ;;
             3)
                 local confirm
-                ask confirm "  ⚠️  Удалить $user ПОЛНОСТЬЮ? (да/нет): "
+                ask confirm "  ⚠️  Удалить $user ПОЛНОСТЬЮ? (y)es/(N)o: "
                 if is_yes "$confirm"; then
                     delete_user "$user"
                     offer_sync
@@ -60,7 +60,7 @@ user_action_menu() {
                 ;;
             4)
                 local confirm
-                ask confirm "  Сбросить статистику $user? (да/нет): "
+                ask confirm "  Сбросить статистику $user? (y)es/(N)o: "
                 is_yes "$confirm" && reset_user_stats "$user"
                 pause
                 need_clear=1

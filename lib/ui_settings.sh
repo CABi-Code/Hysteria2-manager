@@ -81,7 +81,7 @@ settings_menu() {
             2)
                 echo ""
                 local confirm
-                ask confirm "  Перезапустить Hysteria сейчас? Всех на пару секунд отключит. (да/нет): "
+                ask confirm "  Перезапустить Hysteria сейчас? Всех на пару секунд отключит. (y)es/(N)o: "
                 if is_yes "$confirm"; then
                     restart_hysteria
                 else
@@ -124,7 +124,7 @@ settings_menu() {
                 echo "  Обновление скачает свежие файлы менеджера с GitHub и заменит текущие."
                 echo "  Hysteria, пользователи и настройки НЕ трогаются (режим «только менеджер»)."
                 local confirm
-                ask confirm "  Обновить сейчас? (да/нет): "
+                ask confirm "  Обновить сейчас? (y)es/(N)o: "
                 if is_yes "$confirm"; then
                     manager_do_update
                 fi

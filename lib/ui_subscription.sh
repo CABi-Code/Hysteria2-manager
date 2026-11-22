@@ -88,14 +88,14 @@ subscription_menu() {
                 elif [ "$rc" -eq 2 ]; then
                     echo "  ❌ Домен $domain не резолвится."
                     echo "     Создайте A-запись $domain → один из IP: ${_locals}"
-                    local c; ask c "  Всё равно продолжить (сертификат пока не выпустится)? (да/нет): "
+                    local c; ask c "  Всё равно продолжить (сертификат пока не выпустится)? (y)es/(N)o: "
                     is_yes "$c" || { echo "  Отменено."; pause; continue; }
                 else
                     echo "  ⚠️  $domain резолвится НЕ на этот сервер."
                     echo "     Адрес(а) домена: $(resolve_domain "$domain" | tr '\n' ' ')"
                     echo "     Локальные IP сервера: ${_locals}"
                     echo "     Let's Encrypt не выдаст сертификат, пока A-запись не указывает на один из них."
-                    local c; ask c "  Всё равно продолжить? (да/нет): "
+                    local c; ask c "  Всё равно продолжить? (y)es/(N)o: "
                     is_yes "$c" || { echo "  Отменено."; pause; continue; }
                 fi
                 ask name "  Имя ноды (метка в клиенте, Enter — $(hostname -s 2>/dev/null || echo node)): "
@@ -297,10 +297,10 @@ subscription_menu() {
                     echo ""
                     echo "  Порт $DIAG_CONFLICT_PORT занимает сервис «$DIAG_CONFLICT_UNIT»."
                     local c
-                    ask c "  Остановить его и запустить Caddy? (да/нет): "
+                    ask c "  Остановить его и запустить Caddy? (y)es/(N)o: "
                     if is_yes "$c"; then
                         systemctl stop "$DIAG_CONFLICT_UNIT" 2>/dev/null
-                        ask c "  Отключить «$DIAG_CONFLICT_UNIT» из автозапуска (чтобы не вернулся после ребута)? (да/нет): "
+                        ask c "  Отключить «$DIAG_CONFLICT_UNIT» из автозапуска (чтобы не вернулся после ребута)? (y)es/(N)o: "
                         is_yes "$c" && systemctl disable "$DIAG_CONFLICT_UNIT" 2>/dev/null
                         ensure_ports_open
                         setup_caddy >/dev/null 2>&1
@@ -399,7 +399,7 @@ subscription_menu() {
                 echo "    • домен подключения  → IP релея (A-запись, DNS-only)"
                 echo "    • домен подписки ($(node_host)) → IP релея (если хотите спрятать IP и для подписки)"
                 echo ""
-                echo "  Показать содержимое скрипта сейчас? (да/нет): "
+                echo "  Показать содержимое скрипта сейчас? (y)es/(N)o: "
                 local sc; ask sc ""
                 if is_yes "$sc"; then echo ""; sed 's/^/    /' "$rscript"; fi
                 pause

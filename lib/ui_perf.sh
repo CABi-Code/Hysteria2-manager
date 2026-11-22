@@ -167,7 +167,7 @@ perf_menu() {
             0)
                 if [ "$changed" = 1 ] && is_restart_pending; then
                     echo ""
-                    local ans; ask ans "  Есть изменения конфига. Перезапустить Hysteria сейчас? (да/нет): "
+                    local ans; ask ans "  Есть изменения конфига. Перезапустить Hysteria сейчас? (y)es/(N)o: "
                     is_yes "$ans" && restart_hysteria
                 fi
                 return ;;

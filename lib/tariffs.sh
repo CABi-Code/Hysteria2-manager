@@ -220,12 +220,11 @@ tariff_ask_opts() {   # [current_opts] -> _TOPTS
         case "${kv%%=*}" in free|wk|mo|start) ;; *) [ -n "$kv" ] && keep="$keep;$kv" ;; esac
     done
 
-    ask ans "  Бесплатный тариф — на него переводят по истечении платного (да/нет) [$([ "$dfree" = 1 ] && echo да || echo нет)]: "
+    ask ans "  Бесплатный тариф — на него переводят по истечении платного (y)es/(N)o [$([ "$dfree" = 1 ] && echo y || echo N)]: "
     local free=0
-    case "${ans:-$([ "$dfree" = 1 ] && echo да || echo нет)}" in
-        да|yes|y|д|1) free=1 ;;
-        нет|no|n|н|0|"") free=0 ;;
-        *) echo "  ❌ Ответьте «да» или «нет»."; return 1 ;;
+    case "${ans:-$([ "$dfree" = 1 ] && echo y || echo N)}" in
+        y|Y|yes|Yes|YES|1) free=1 ;;
+        *) free=0 ;;
     esac
 
     ask ans "  Лимиты трафика «неделя месяц» (напр. «5G 15G»; пусто — без лимитов) [${dwk:-—} ${dmo:-—}]: "
