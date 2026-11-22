@@ -26,29 +26,49 @@ cluster_secret() {
 }
 
 # ---- Tombstone нод: «этот сервер убран из кластера навсегда» --------------
-# Одна строка «host|ts». Хранится и публикуется файловым каналом, поэтому
-# удаление доезжает до всех нод даже если автор действия потом ляжет.
-cluster_tomb_has() {   # host -> 0/1
-    [ -f "$CLUSTER_REMOVED_FILE" ] || return 1
-    awk -F'|' -v h="$1" '$1==h{f=1} END{exit !f}' "$CLUSTER_REMOVED_FILE" 2>/dev/null
+# Строка «host|ts|state»: state=1 — убран, state=0 — осознанно возвращён
+# (force-add/join). Два поля — старый формат, считается state=1.
+#
+# Почему не просто «удалить строку при возврате»: копия tombstone уже лежит в
+# кэшах соседей и вернётся оттуда на первой же синхронизации. Снятие запрета —
+# такая же запись LWW с более свежим ts, поэтому доезжает до всех и не
+# воскрешается старыми копиями.
+_tomb_latest() {   # host -> «ts state» (пусто, если записи нет)
+    [ -f "$CLUSTER_REMOVED_FILE" ] || return 0
+    awk -F'|' -v h="$1" '
+        $1==h && NF>=2 {
+            s = ($3 == "" ? 1 : $3 + 0)
+            if (($2 + 0) > best) { best = $2 + 0; st = s }
+            else if (($2 + 0) == best && s == 1) st = 1
+        }
+        END { if (best != "") printf "%s %s\n", best, st }' \
+        "$CLUSTER_REMOVED_FILE" 2>/dev/null
 }
-cluster_tomb_add() {   # host [ts]
-    local host="$1" ts="${2:-$(date +%s)}" tmp
+cluster_tomb_has() {   # host -> 0/1 (последнее состояние = «убран»)
+    local r; r=$(_tomb_latest "$1")
+    [ -n "$r" ] && [ "${r#* }" = 1 ]
+}
+_tomb_set() {   # host ts state
+    local host="$1" ts="$2" state="$3" tmp
     [ -n "$host" ] || return 1
     mkdir -p "$DATA_DIR"; touch "$CLUSTER_REMOVED_FILE"
     tmp=$(mktemp) || return 1
-    awk -F'|' -v h="$host" -v t="$ts" '
-        $1==h { if (($2+0) > (t+0)) t=$2; next }
+    awk -F'|' -v h="$host" -v t="$ts" -v s="$state" '
+        $1==h {
+            os = ($3 == "" ? 1 : $3 + 0)
+            if (($2 + 0) > (t + 0)) { t = $2 + 0; s = os }
+            else if (($2 + 0) == (t + 0) && os == 1) s = 1
+            next
+        }
         NF>=1 { print }
-        END { if (t!="") printf "%s|%s\n", h, t }
+        END { if (t != "") printf "%s|%s|%s\n", h, t, s }
     ' "$CLUSTER_REMOVED_FILE" > "$tmp" 2>/dev/null
     cat "$tmp" > "$CLUSTER_REMOVED_FILE"; rm -f "$tmp"
     chmod 600 "$CLUSTER_REMOVED_FILE" 2>/dev/null || true
 }
-cluster_tomb_del() {   # host — снять запрет (осознанное повторное добавление)
-    [ -f "$CLUSTER_REMOVED_FILE" ] || return 0
-    grep -v "^${1}|" "$CLUSTER_REMOVED_FILE" > "${CLUSTER_REMOVED_FILE}.t" 2>/dev/null || true
-    mv "${CLUSTER_REMOVED_FILE}.t" "$CLUSTER_REMOVED_FILE" 2>/dev/null || true
+cluster_tomb_add() { _tomb_set "$1" "${2:-$(date +%s)}" 1; }
+cluster_tomb_del() {   # host — снять запрет более свежей записью state=0
+    _tomb_set "$1" "$(date +%s)" 0
 }
 publish_cluster_removed() {
     sub_enabled || return 0
@@ -112,7 +132,12 @@ cluster_add_peer() {   # name host [force]
     # Хост идёт в URL (`https://$host/cluster/...`) и должен выглядеть как имя
     # или адрес. Что-то другое — это не пир, а попытка подсунуть чужой запрос.
     [[ "$host" =~ ^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$ ]] || return 1
-    [ "$force" = "force" ] && cluster_tomb_del "$host"
+    if [ "$force" = "force" ]; then
+        # Осознанный возврат: снимаем запрет записью state=0 и сразу объявляем
+        # его всем, иначе соседи продолжат отдавать старый tombstone.
+        cluster_tomb_del "$host"
+        declare -F publish_cluster_removed >/dev/null 2>&1 && publish_cluster_removed
+    fi
     # Убранную ноду не возвращаем даже случайным добавлением. Себя это не
     # касается: свой host в tombstone — это приговор нам (cluster_self_revoke),
     # а не запрет на собственную строку в реестре.
@@ -202,12 +227,16 @@ cluster_remove_peer_global() {   # host [name]
 # Свой host в tombstone = нас исключили: cluster_self_revoke.
 cluster_apply_removed() {
     sub_enabled || return 0
-    local merged host ts self
+    local merged host ts st self
     merged=$(
         { [ -f "$CLUSTER_REMOVED_FILE" ] && cat "$CLUSTER_REMOVED_FILE"
           [ -d "$PEERS_DIR" ] && cat "$PEERS_DIR"/*.removed 2>/dev/null; } \
-        | awk -F'|' 'NF>=2 && $1!="" { if (($2+0) > (ts[$1]+0)) ts[$1]=$2 }
-                      END { for (h in ts) printf "%s|%s\n", h, ts[h] }'
+        | awk -F'|' 'NF>=2 && $1!="" {
+              s = ($3 == "" ? 1 : $3 + 0)
+              if (($2 + 0) > ts[$1]) { ts[$1] = $2 + 0; st[$1] = s; }
+              else if (($2 + 0) == ts[$1] && s == 1) { st[$1] = 1; }
+          }
+          END { for (h in ts) printf "%s|%s|%s\n", h, ts[h], st[h] }'
     )
     [ -n "$merged" ] || return 0
     printf '%s\n' "$merged" > "${CLUSTER_REMOVED_FILE}.new" 2>/dev/null || return 0
@@ -221,8 +250,9 @@ cluster_apply_removed() {
     # Живой пир, уже записанный в реестр, но получивший tombstone от другой
     # ноды, убираем локально. publish не нужен: наш реестр и так уедет gossip'ом.
     local changed=0
-    while IFS='|' read -r host ts; do
+    while IFS='|' read -r host ts st; do
         [ -n "$host" ] || continue
+        [ "$st" = 1 ] || continue                # state=0 — ноду вернули осознанно
         [ "$host" = "$self" ] && continue
         grep -q "|${host}\$" "$CLUSTER_CONF" 2>/dev/null || continue
         _cluster_drop_peer_local "$host"
@@ -311,7 +341,7 @@ _peer_section_filter() {   # раздел ; stdin -> stdout
             # адрес без разделителей пути. Иначе tombstone стал бы способом
             # подсунуть мусор в реестр/имена файлов кэша (P-134).
             awk -F'|' 'NF>=2 && $1 ~ /^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/ \
-                        && $2 ~ /^[0-9]+$/'
+                        && $2 ~ /^[0-9]+$/ && ($3 == "" || $3 ~ /^[01]$/)'
             return ;;
         rates)          hash=1 ;;             # строки «#ключ|значение» — шапка
         manifest|stats) fs='\t' ;;
@@ -665,11 +695,11 @@ cluster_join() {   # token
         echo "❌ Битый токен"; return 1
     fi
     sub_enabled || { echo "Сначала настройте домен ноды."; return 1; }
-    # Новый join — это и есть выход из «исключённой»: маркер снимаем, старый
-    # собственный tombstone-список больше не действует (мы входим в другой
-    # кластер на новых условиях), токен пишем заново.
+    # Новый join — это и есть выход из «исключённой»: маркер снимаем, свой host
+    # возвращаем записью state=0 (общий список НЕ стираем: в нём могут быть
+    # другие убранные ноды, и их gossip не должен воскресить), токен пишем
+    # заново. cluster_add_peer ниже сам снимет запрет и опубликует его.
     rm -f "$CLUSTER_KICK_FILE" 2>/dev/null || true
-    : > "$CLUSTER_REMOVED_FILE" 2>/dev/null || true
     printf '%s' "$secret" > "$CLUSTER_SECRET_FILE"; chmod 600 "$CLUSTER_SECRET_FILE"
     setup_caddy "$(node_host)"          # перенастроить Caddy с новым секретом
     cluster_add_peer "$(node_name)" "$(node_host)" force
@@ -1378,7 +1408,7 @@ offer_sync() {
             cluster_sync_now ;;
         cron) : ;;   # тихо, разнесётся по расписанию (каждые 5 мин)
         *)
-            local a; ask a "  🌐 Синхронизировать со всеми нодами сейчас? (да/нет, по умолч. по расписанию): "
+            local a; ask a "  🌐 Синхронизировать со всеми нодами сейчас? (y)es/(N)o, default — by schedule: "
             if is_yes "$a"; then
                 cluster_sync_now
             fi ;;
