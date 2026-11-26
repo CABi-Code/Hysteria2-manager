@@ -33,6 +33,7 @@
 | Лимит устройств не держит | [issues/LIMITS.md#p-16](issues/LIMITS.md#p-16), [#p-41](issues/LIMITS-CLOSED.md#p-41) |
 | Файлы и логи растут, что чистить | [guide/MAINTENANCE.md](guide/MAINTENANCE.md) |
 | Что сейчас сломано в кластере, одной командой | `./hy2-manager.sh --health`, [guide/NODE-HEALTH.md](guide/NODE-HEALTH.md) |
+| Нода отвечает клиентам, но пропала из кластера и SSH к ней нет | [guide/NODE-RECOVERY.md](guide/NODE-RECOVERY.md) |
 | Действие в меню выполняется долго | [guide/CRON.md](guide/CRON.md), [issues/OPS.md#p-119](issues/OPS.md#p-119) |
 
 Список модулей и «тема → какой `lib/*.sh` править» — в корневом
