@@ -198,7 +198,7 @@ subscription_menu() {
                             if [ "$ver" = "?" ]; then vmark=" ⚠ старая"
                             elif [ "$ph" != "$self" ] && _ver_gt "$lver" "$ver"; then vmark=" ⬆ обновить"
                             fi
-                            printf "    %-2d %-16s %-24s %-13s v%s%s\n" "$i" "$pn" "$ph" "$st" "$ver" "$vmark"
+                            printf "    %-2d %-16s %-24s %-13s v%s%s\n" "$i" "$(_cluster_disp "$pn")" "$(_cluster_disp "$ph")" "$st" "$ver" "$vmark"
                         done < "$CLUSTER_CONF"
                     fi
                     [ "$i" -eq 0 ] && echo "    (пусто — кластер не настроен)"
@@ -250,6 +250,7 @@ subscription_menu() {
                     esac
                     if [[ "$sel" =~ ^[0-9]+$ ]] && [ "$sel" -ge 1 ] && [ "$sel" -le "$i" ]; then
                         local dh="${node_hosts[$sel]}" dn="${node_names[$sel]}"
+                        dn=$(_cluster_disp "$dn")
                         if [ "$dh" = "$self" ]; then
                             echo "  ❌ Это эта нода — с ней здесь ничего не сделать."; sleep 2; continue
                         fi

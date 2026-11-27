@@ -75,4 +75,10 @@ grep -q '^self.example|10000000000|0$' "$CLUSTER_REMOVED_FILE" \
 grep -q '|self.example$' "$CLUSTER_CONF" || fail "join не вернул себя в реестр"
 grep -q '|seed.example$' "$CLUSTER_CONF" || fail "join не записал seed"
 
+# 7. Tombstone из сети с ESC не должен перекрашивать меню.
+printf 'evil\033[31m.example|100|1\n' > "$CLUSTER_REMOVED_FILE"
+case "$(cluster_tomb_list)" in
+    *$'\033'*) fail "ESC из tombstone попал в вывод меню" ;;
+esac
+
 echo "✅ cluster revive: state=0, список исключённых и join-токен в порядке"
