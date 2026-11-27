@@ -41,7 +41,7 @@ _tomb_latest() {   # host -> «ts state» (пусто, если записи н�
             if (($2 + 0) > best) { best = $2 + 0; st = s }
             else if (($2 + 0) == best && s == 1) st = 1
         }
-        END { if (best != "") printf "%s %s\n", best, st }' \
+        END { if (best != "") printf "%.0f %s\n", best, st }' \
         "$CLUSTER_REMOVED_FILE" 2>/dev/null
 }
 cluster_tomb_has() {   # host -> 0/1 (последнее состояние = «убран»)
@@ -49,9 +49,19 @@ cluster_tomb_has() {   # host -> 0/1 (последнее состояние = «
     [ -n "$r" ] && [ "${r#* }" = 1 ]
 }
 _tomb_set() {   # host ts state
-    local host="$1" ts="$2" state="$3" tmp
+    local host="$1" ts="$2" state="$3" tmp cur cts
     [ -n "$host" ] || return 1
     mkdir -p "$DATA_DIR"; touch "$CLUSTER_REMOVED_FILE"
+    # Возврат (state=0) должен побеждать уже известный tombstone даже в ту же
+    # секунду и при часах, отставших от соседа. Иначе «убрал и сразу вернул»
+    # молча оставляет state=1: сравнение ts равное, а при равенстве побеждает
+    # удаление. Сдвигаем только возврат — удаление по-прежнему проигрывает
+    # более свежей записи, иначе старый узел мог бы отменить свежий возврат.
+    if [ "$state" = "0" ] && [ -f "$CLUSTER_REMOVED_FILE" ]; then
+        cur=$(_tomb_latest "$host"); cts="${cur%% *}"
+        [[ "$cts" =~ ^[0-9]+$ ]] || cts=0
+        [ "$ts" -le "$cts" ] && ts=$((cts + 1))
+    fi
     tmp=$(mktemp) || return 1
     awk -F'|' -v h="$host" -v t="$ts" -v s="$state" '
         $1==h {
@@ -61,7 +71,7 @@ _tomb_set() {   # host ts state
             next
         }
         NF>=1 { print }
-        END { if (t != "") printf "%s|%s|%s\n", h, t, s }
+        END { if (t != "") printf "%s|%.0f|%s\n", h, t, s }
     ' "$CLUSTER_REMOVED_FILE" > "$tmp" 2>/dev/null
     cat "$tmp" > "$CLUSTER_REMOVED_FILE"; rm -f "$tmp"
     chmod 600 "$CLUSTER_REMOVED_FILE" 2>/dev/null || true
@@ -69,6 +79,19 @@ _tomb_set() {   # host ts state
 cluster_tomb_add() { _tomb_set "$1" "${2:-$(date +%s)}" 1; }
 cluster_tomb_del() {   # host — снять запрет более свежей записью state=0
     _tomb_set "$1" "$(date +%s)" 0
+}
+# Host'ы, которые сейчас считаются убранными (последняя запись state=1).
+# Нужен меню: убранной ноды уже нет в реестре, и без этого списка её нечем
+# вернуть — она исчезает из «Нод кластера» вместе со строкой.
+cluster_tomb_list() {
+    [ -f "$CLUSTER_REMOVED_FILE" ] || return 0
+    awk -F'|' 'NF>=2 && $1!="" {
+        s = ($3 == "" ? 1 : $3 + 0)
+        if (($2 + 0) > ts[$1]) { ts[$1] = $2 + 0; st[$1] = s }
+        else if (($2 + 0) == ts[$1] && s == 1) { st[$1] = 1 }
+    }
+    END { for (h in ts) if (st[h] == 1) print h }' \
+        "$CLUSTER_REMOVED_FILE" 2>/dev/null | sort
 }
 publish_cluster_removed() {
     sub_enabled || return 0
@@ -222,10 +245,26 @@ cluster_remove_peer_global() {   # host [name]
     return 0
 }
 
+# Осознанный возврат ранее исключённой ноды. Пишет state=0 (LWW) и добавляет
+# пир в реестр с force. Одного этого мало, если нода успела самоотозваться: её
+# маркер и пустой секрет снаружи не снять, поэтому на самой ноде нужен
+# join-токен (Подписка → 3). Меню печатает его рядом с подтверждением.
+cluster_revive_peer() {   # host [name]
+    local host="$1" name="${2:-}"
+    [ -n "$host" ] || return 1
+    [ "$host" = "$(node_host)" ] && return 1     # себя так не возвращают
+    # cluster_add_peer force сам пишет state=0 и публикует снятие запрета.
+    cluster_add_peer "${name:-$host}" "$host" force || return 1
+    publish_peers_list
+    return 0
+}
+
 # Применить tombstone'ы, приехавшие файловым каналом. LWW по ts: более свежая
 # запись побеждает, поэтому повторное «удалить» не отменяется старой копией.
 # Свой host в tombstone = нас исключили: cluster_self_revoke.
-cluster_apply_removed() {
+# Аргумент noself — слить чужие записи, но не отзывать себя: так cluster_join
+# сначала узнаёт самый свежий ts своего tombstone'а и пишет state=0 выше него.
+cluster_apply_removed() {   # [noself]
     sub_enabled || return 0
     local merged host ts st self
     merged=$(
@@ -236,14 +275,18 @@ cluster_apply_removed() {
               if (($2 + 0) > ts[$1]) { ts[$1] = $2 + 0; st[$1] = s; }
               else if (($2 + 0) == ts[$1] && s == 1) { st[$1] = 1; }
           }
-          END { for (h in ts) printf "%s|%s|%s\n", h, ts[h], st[h] }'
+          END { for (h in ts) printf "%s|%.0f|%s\n", h, ts[h], st[h] }'
     )
     [ -n "$merged" ] || return 0
     printf '%s\n' "$merged" > "${CLUSTER_REMOVED_FILE}.new" 2>/dev/null || return 0
     mv "${CLUSTER_REMOVED_FILE}.new" "$CLUSTER_REMOVED_FILE" 2>/dev/null || return 0
     chmod 600 "$CLUSTER_REMOVED_FILE" 2>/dev/null || true
+    # Слитые записи перепубликуем сразу: иначе tombstone, приехавший от соседа,
+    # остаётся только у нас и исчезает вместе с нами — а он должен переживать
+    # выпадение ноды, которая его создала.
+    publish_cluster_removed
     self=$(node_host)
-    if [ -n "$self" ] && cluster_tomb_has "$self"; then
+    if [ "${1:-}" != "noself" ] && [ -n "$self" ] && cluster_tomb_has "$self"; then
         cluster_self_revoke "эту ноду исключили из кластера"
         return 0
     fi
@@ -260,6 +303,24 @@ cluster_apply_removed() {
     done <<< "$merged"
     [ "$changed" = 1 ] && publish_peers_list
     return 0
+}
+
+# Tombstone'ы отдельным проходом ДО общего gossip. Иначе peers.list соседа в
+# том же прогоне успевает вернуть host, который приехал убранным (state=1), и
+# выкидывает его только следующий прогон; а при возврате ноды (state=0) её
+# пропускают ровно так же. Один маленький файл на пира раз в пять минут.
+cluster_pull_removed() {
+    sub_enabled || return 0
+    mkdir -p "$PEERS_DIR"
+    local host name
+    # Параллельно, как rates: мёртвый пир иначе стоит полный таймаут, и
+    # последовательный проход по трём нодам съедает полминуты до начала работы.
+    while IFS= read -r host; do
+        [ -n "$host" ] || continue
+        name=$(cluster_peer_name "$host")
+        peer_pull "$host" "$name" removed 6 &
+    done < <(cluster_peers)
+    wait
 }
 
 # Публикует реестр пиров статикой (для gossip между нодами).
@@ -701,6 +762,15 @@ cluster_stats_live() {
     done < <(cluster_peers)
 }
 
+# Токен для подключения ноды к этому кластеру. Одна и та же пара host|secret
+# годится и для первой ноды, и для возврата исключённой: секрет общий, а host
+# нужен только как seed-адрес.
+cluster_join_token() {
+    local secret; secret=$(cluster_secret)
+    [ -n "$secret" ] || return 1
+    printf '%s|%s' "$(node_host)" "$secret" | base64 -w0
+}
+
 # Инициализация кластера на первой ноде. Печатает join-токен для остальных.
 cluster_init() {
     sub_enabled || { echo "Сначала настройте домен ноды."; return 1; }
@@ -709,7 +779,7 @@ cluster_init() {
     cluster_add_peer "$(node_name)" "$(node_host)" force
     publish_peers_list
     publish_manifest
-    printf '%s|%s' "$(node_host)" "$(cluster_secret)" | base64 -w0
+    cluster_join_token
     echo
 }
 
@@ -729,6 +799,13 @@ cluster_join() {   # token
     rm -f "$CLUSTER_KICK_FILE" 2>/dev/null || true
     printf '%s' "$secret" > "$CLUSTER_SECRET_FILE"; chmod 600 "$CLUSTER_SECRET_FILE"
     setup_caddy "$(node_host)"          # перенастроить Caddy с новым секретом
+    # Забрать tombstone'ы seed'а ДО записи своего state=0. Иначе его state=1
+    # может оказаться свежее нашего (часы, позднее удаление), и join тут же
+    # самоотзовётся. noself — слить чужие записи, но не отзывать себя раньше
+    # времени; state=0 ниже пишется заведомо выше самого свежего ts.
+    mkdir -p "$PEERS_DIR"
+    peer_pull "$host" "$(cluster_peer_name "$host")" removed 6
+    cluster_apply_removed noself
     cluster_add_peer "$(node_name)" "$(node_host)" force
     cluster_add_peer "seed" "$host" force
     publish_peers_list
@@ -814,6 +891,16 @@ cluster_sync() {
     publish_cluster_protocols
     publish_cluster_updatereq
     publish_cluster_removed
+
+    # Сначала tombstone'ы (и наш, и чужие), потом gossip. Порядок важен:
+    # cluster_add_peer ниже не должен успеть вернуть host, который в этом же
+    # прогоне приехал убранным, а вернувшаяся нода — не должна ждать ещё цикл.
+    cluster_pull_removed
+    cluster_apply_removed
+    if cluster_is_revoked; then
+        _vp "  ⛔ Эту ноду исключили из кластера — обмен остановлен, токен отозван."
+        return 0
+    fi
 
     # Жёсткая проверка НАШЕГО эндпоинта: без валидного HTTPS пиры физически не
     # смогут забрать наши данные — синхронизация будет односторонней.
