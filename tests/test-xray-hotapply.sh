@@ -333,7 +333,11 @@ proto_sync_certs
 is "повторный прогон не рестартует" "$(restarts)" "0"
 
 # Ссылки: с настоящим сертом insecure-флагов быть не должно ни у кого.
+# node.sh нужен sub_links.sh: подпись/описание ключа (sub_frag/sub_desc_for) и
+# node_host теперь живут там, а protocols.sh зовёт их при сборке URI.
+source "$SCRIPT_DIR/lib/node.sh"
 source "$SCRIPT_DIR/lib/sub_links.sh"
+node_host() { echo node.example; }
 link_host() { echo node.example; }
 get_port() { echo 443; }; get_obfs_pass() { echo obfspass; }; get_sni() { echo www.twitch.tv; }
 is "trojan без allowInsecure" "$(proto_build_trojan u1 pass1 node.example t | grep -c allowInsecure)" "0"
@@ -341,8 +345,10 @@ is "tuic без allow_insecure"  "$(proto_build_tuic   u1 pass1 node.example t |
 is "hy2 без insecure"         "$(build_user_link    u1 pass1 | grep -c 'insecure=1')" "0"
 is "hy2 идёт с SNI домена ноды" "$(build_user_link u1 pass1 | grep -c 'sni=node.example')" "1"
 # Подпись в hysteria2:// должна быть urlencode: сырой пробел в URI недопустим.
+# Второй «?» — описание протокола для Happ (SUB-HEADERS.md); base64 от
+# «Hysteria2 · QUIC/UDP · обфускация salamander».
 is "подпись hy2 urlencode" "$(build_user_link u1 pass1 '' '' '' '' '🇫🇮 Фин | HY2')" \
-   "hysteria2://u1:pass1@node.example:443/?obfs=salamander&obfs-password=obfspass&sni=node.example#%F0%9F%87%AB%F0%9F%87%AE%20%D0%A4%D0%B8%D0%BD%20%7C%20HY2"
+   "hysteria2://u1:pass1@node.example:443/?obfs=salamander&obfs-password=obfspass&sni=node.example#%F0%9F%87%AB%F0%9F%87%AE%20%D0%A4%D0%B8%D0%BD%20%7C%20HY2?serverDescription=SHlzdGVyaWEyIMK3IFFVSUMvVURQIMK3INC+0LHRhNGD0YHQutCw0YbQuNGPIHNhbGFtYW5kZXI="
 
 # Серта нет вовсе (нода без домена) — метка снимается, флаги возвращаются.
 rm -rf "$CADDY_CERT_ROOT"
