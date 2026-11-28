@@ -384,6 +384,58 @@ port_holder() {   # port [ip]
     printf '%s|%s|%s' "$proc" "$pid" "$unit"
 }
 
+# Слушает ли Caddy порт на IP (по умолчанию — IP ноды).
+caddy_owns_port() {   # port [ip]
+    local h; h=$(port_holder "$1" "${2:-$(node_ip)}")
+    printf '%s' "${h%%|*}" | grep -qi caddy
+}
+
+# Caddy жив, но публичный HTTPS на адресе из DNS отдаёт не он. Домен указывает
+# на один IP, Caddy сел на другой (или на IP ноды сидит чужой веб-сервер) — и
+# тогда https://<домен>/cluster/* уходит чужому серверу. Пиры не могут забрать
+# наши ключи, а диагностика при этом зелёная: «Caddy запущен», сертификат
+# валиден, порты на IP ноды слушает Caddy. На живом deu1 это стоило Германии
+# в подписках всех соседей (P-192).
+# Возвращает 0, если разрыв найден; выставляет DIAG_CONFLICT_* и DIAG_NODEIP_FIX.
+_caddy_ip_mismatch() {
+    local host nip dip h proc pid unit dnsips locals
+    host=$(node_host); [ -n "$host" ] || return 1
+    nip=$(node_ip); [ -n "$nip" ] || return 1
+    locals=$(list_local_ips)
+
+    # 1. На IP ноды 443 держит не Caddy — Caddy слушает где-то ещё (loopback,
+    #    другой адрес) либо не слушает вовсе.
+    if port_listening 443 "$nip" && ! caddy_owns_port 443 "$nip"; then
+        h=$(port_holder 443 "$nip")
+        proc=${h%%|*}; pid=$(printf '%s' "$h" | cut -d'|' -f2); unit=${h##*|}
+        echo "  ⚠️  Caddy запущен, но на IP ноды ${nip}:443 его нет — порт держит ${proc:-неизвестный процесс}${pid:+ (pid $pid)}${unit:+, сервис: $unit}."
+        echo "     Домен ${host} указывает на этот IP, поэтому /cluster/* уходит чужому серверу."
+        DIAG_CONFLICT_UNIT="$unit"; DIAG_CONFLICT_PORT=443; DIAG_CONFLICT_PROC="$proc"
+        return 0
+    fi
+
+    # 2. Домен резолвится в ДРУГОЙ локальный IP, и там 443 тоже не Caddy.
+    dnsips=$(resolve_domain "$host")
+    for dip in $dnsips; do
+        printf '%s\n' "$locals" | grep -qxF "$dip" || continue
+        [ "$dip" = "$nip" ] && continue
+        caddy_owns_port 443 "$dip" && continue
+        h=""; port_listening 443 "$dip" && h=$(port_holder 443 "$dip")
+        proc=${h%%|*}; pid=$(printf '%s' "$h" | cut -d'|' -f2); unit=${h##*|}
+        echo "  ⚠️  Caddy слушает ${nip}, а домен ${host} указывает на ${dip}."
+        if [ -n "$proc" ]; then
+            echo "     На ${dip}:443 отвечает ${proc}${pid:+ (pid $pid)}${unit:+, сервис: $unit} —"
+            echo "     поэтому https://${host}/cluster/* уходит чужому серверу, и пиры не видят наши ключи."
+            DIAG_CONFLICT_UNIT="$unit"
+        else
+            echo "     Порт ${dip}:443 свободен — Caddy просто посажен не на тот адрес."
+        fi
+        DIAG_CONFLICT_PORT=443; DIAG_CONFLICT_PROC="$proc"; DIAG_NODEIP_FIX="$dip"
+        return 0
+    done
+    return 1
+}
+
 # Последняя содержательная строка ошибки запуска Caddy из журнала.
 caddy_failure_reason() {
     journalctl -u caddy -n 80 --no-pager 2>/dev/null \
@@ -395,6 +447,7 @@ caddy_failure_reason() {
 # Печатает диагноз; при конфликте порта выставляет глобальные DIAG_CONFLICT_*.
 caddy_start_report() {
     DIAG_CONFLICT_UNIT=""; DIAG_CONFLICT_PORT=""; DIAG_CONFLICT_PROC=""
+    DIAG_NODEIP_FIX=""
     if ! command -v caddy >/dev/null 2>&1; then
         echo "  ❌ Caddy не установлен (Подписка → 1 поставит автоматически)"
         return 1
@@ -420,6 +473,10 @@ caddy_start_report() {
     fi
     if systemctl is-active --quiet caddy 2>/dev/null; then
         echo "  ✅ Caddy запущен"
+        # Активный Caddy — ещё не значит, что он отвечает по адресу из DNS.
+        # Проверяем и при разрыве выставляем DIAG_*, чтобы меню предложило
+        # починить, а не показывало зелёный отчёт при мёртвом /cluster/*.
+        _caddy_ip_mismatch || true
         return 0
     fi
 

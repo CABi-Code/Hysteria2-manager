@@ -61,7 +61,22 @@ subscription_diagnose() {
         echo "        Причины: DNS не на этот сервер; закрыт 80/tcp; Caddy лёг; DNS не распространился."
     fi
 
-    # 5. Пиры
+    # 5. Наш кластерный эндпоинт — ровно так, как его видят пиры: по имени из
+    # DNS, без --resolve. Сертификат выше проверяется с --resolve на IP ноды и
+    # потому НЕ ловит случай «Caddy слушает другой IP»: на deu1 HTTPS по домену
+    # отдавал nginx, а Caddy жил на втором адресе, и Германия пропала из подписок
+    # всех соседей при зелёном отчёте (P-192).
+    echo "  ── Кластерный эндпоинт (как его видят пиры) ──"
+    local myver
+    myver=$(cluster_call "$host" "/cluster/version" 6 2>/dev/null)
+    if [ -n "$myver" ]; then
+        echo "  ✅ https://${host}/cluster/version отвечает ($myver)"
+    else
+        echo "  ❌ https://${host}/cluster/version НЕ отвечает — пиры не заберут наши ключи."
+        echo "     Caddy может быть запущен, но слушать не тот IP: проверьте «Порты» и IP ноды."
+    fi
+
+    # 6. Пиры
     echo "  ── Пиры кластера ──"
     local total=0 okp=0 ph pn
     while IFS='|' read -r pn ph; do

@@ -335,28 +335,46 @@ subscription_menu() {
             8)
                 clear
                 subscription_diagnose
-                # Если Caddy не поднялся из-за занятого порта — предлагаем освободить.
-                if [ -n "$DIAG_CONFLICT_UNIT" ]; then
+                # Разрыв адресов или занятый порт — предлагаем починить. Два случая:
+                #   * DIAG_CONFLICT_UNIT — порт держит чужой сервис (Caddy мог не
+                #     подняться вовсе или сесть на другой IP);
+                #   * DIAG_NODEIP_FIX   — порт свободен, но Caddy посажен не на
+                #     адрес из DNS: достаточно переключить NODE_IP и пересобрать.
+                if [ -n "$DIAG_CONFLICT_UNIT" ] || [ -n "$DIAG_NODEIP_FIX" ]; then
                     echo ""
-                    echo "  Порт $DIAG_CONFLICT_PORT занимает сервис «$DIAG_CONFLICT_UNIT»."
-                    local c
-                    ask c "  Остановить его и запустить Caddy? (y)es/(N)o: "
+                    local c fixport; fixport="${DIAG_CONFLICT_PORT:-443}"
+                    if [ -n "$DIAG_CONFLICT_UNIT" ]; then
+                        echo "  Порт $fixport занимает сервис «$DIAG_CONFLICT_UNIT»."
+                        ask c "  Остановить его и перевести Caddy на адрес из DNS? (y)es/(N)o: "
+                    else
+                        echo "  Caddy слушает не тот IP, на который указывает домен."
+                        ask c "  Переключить IP ноды на ${DIAG_NODEIP_FIX} и пересобрать Caddy? (y)es/(N)o: "
+                    fi
                     if is_yes "$c"; then
-                        systemctl stop "$DIAG_CONFLICT_UNIT" 2>/dev/null
-                        ask c "  Отключить «$DIAG_CONFLICT_UNIT» из автозапуска (чтобы не вернулся после ребута)? (y)es/(N)o: "
-                        is_yes "$c" && systemctl disable "$DIAG_CONFLICT_UNIT" 2>/dev/null
+                        if [ -n "$DIAG_CONFLICT_UNIT" ]; then
+                            systemctl stop "$DIAG_CONFLICT_UNIT" 2>/dev/null
+                            ask c "  Отключить «$DIAG_CONFLICT_UNIT» из автозапуска (чтобы не вернулся после ребута)? (y)es/(N)o: "
+                            is_yes "$c" && systemctl disable "$DIAG_CONFLICT_UNIT" 2>/dev/null
+                        fi
+                        [ -n "$DIAG_NODEIP_FIX" ] && node_set NODE_IP "$DIAG_NODEIP_FIX"
                         ensure_ports_open
                         setup_caddy >/dev/null 2>&1
                         sleep 2
-                        if systemctl is-active --quiet caddy 2>/dev/null; then
-                            echo "  ✅ Caddy запущен. Жду сертификат..."
+                        # Reload мог не перенести слушателя на новый адрес —
+                        # тогда честный restart. Порт уже свободен.
+                        if ! caddy_owns_port "$fixport" 2>/dev/null; then
+                            systemctl restart caddy 2>/dev/null
+                            sleep 2
+                        fi
+                        if caddy_owns_port "$fixport"; then
+                            echo "  ✅ Caddy слушает $(node_ip):$fixport. Жду сертификат..."
                             if wait_cert "$(node_host)" 15; then
                                 echo "  ✅ Сертификат выдан (до $(cert_expiry "$(node_host)")). Подписка работает."
                             else
                                 echo "  ⚠️  Caddy поднялся, но сертификат пока не подтверждён — проверьте DNS/порт 80."
                             fi
                         else
-                            echo "  ❌ Caddy всё ещё не запускается — journalctl -u caddy -e | tail -n 30"
+                            echo "  ❌ Caddy всё ещё не на $(node_ip):$fixport — journalctl -u caddy -e | tail -n 30"
                         fi
                     fi
                 fi
