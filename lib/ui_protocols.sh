@@ -15,6 +15,189 @@ _proto_svc_state() {   # service -> строка со статусом
     else echo "⚪ не установлен"; fi
 }
 
+# ---- Hysteria2: карточка со ВСЕМИ настройками протокола ----
+# Hysteria — такой же протокол раздачи, как VLESS/TUIC, но его параметры жили
+# только в установщике: listen, obfs, маскарад, сертификат, bandwidth, QUIC.
+# Правки идут через lib/perf.sh (backup → YAML-проверка → откат), поэтому
+# сломанное значение не оставит ноду без конфига.
+_hy_toggle_service() {
+    if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
+        local c; ask c "  Выключить Hysteria2? Клиенты этой ноды отключатся. (y)es/(N)o: "
+        is_yes "$c" || return 0
+        systemctl disable --now "$SERVICE" 2>/dev/null
+        echo "  ⚪ Hysteria2 выключена и убрана из автозапуска."
+    else
+        local c; ask c "  Включить Hysteria2? (y)es/(N)o: "
+        is_yes "$c" || return 0
+        systemctl enable --now "$SERVICE" 2>/dev/null
+        if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
+            echo "  💚 Hysteria2 включена."
+        else
+            echo "  ❌ Не поднялась: journalctl -u $SERVICE -e"
+        fi
+    fi
+    pause
+}
+
+_hy_edit_quic() {
+    echo "  Enter — оставить. Размеры окон — в БАЙТАХ (33554432 = 32 MiB)."
+    local a b c e f g cur
+    cur=$(quic_get initStreamReceiveWindow); ask a "  initStreamReceiveWindow [${cur:-${QUIC_NORMAL[0]}}]: "; [ -z "$a" ] && a="${cur:-${QUIC_NORMAL[0]}}"
+    cur=$(quic_get maxStreamReceiveWindow);  ask b "  maxStreamReceiveWindow  [${cur:-${QUIC_NORMAL[1]}}]: "; [ -z "$b" ] && b="${cur:-${QUIC_NORMAL[1]}}"
+    cur=$(quic_get initConnReceiveWindow);   ask c "  initConnReceiveWindow   [${cur:-${QUIC_NORMAL[2]}}]: "; [ -z "$c" ] && c="${cur:-${QUIC_NORMAL[2]}}"
+    cur=$(quic_get maxConnReceiveWindow);    ask e "  maxConnReceiveWindow    [${cur:-${QUIC_NORMAL[3]}}]: "; [ -z "$e" ] && e="${cur:-${QUIC_NORMAL[3]}}"
+    cur=$(quic_get maxIdleTimeout);          ask f "  maxIdleTimeout          [${cur:-${QUIC_NORMAL[4]}}]: "; [ -z "$f" ] && f="${cur:-${QUIC_NORMAL[4]}}"
+    cur=$(quic_get keepAlivePeriod);         ask g "  keepAlivePeriod         [${cur:-${QUIC_NORMAL[5]}}]: "; [ -z "$g" ] && g="${cur:-${QUIC_NORMAL[5]}}"
+    if [[ "$a" =~ ^[0-9]+$ ]] && [[ "$b" =~ ^[0-9]+$ ]] && [[ "$c" =~ ^[0-9]+$ ]] && [[ "$e" =~ ^[0-9]+$ ]]; then
+        if set_quic "$a" "$b" "$c" "$e" "$f" "$g"; then
+            echo "  ✅ QUIC-окна обновлены (нужен перезапуск Hysteria)."
+        else
+            echo "  ❌ Ошибка записи — откат."
+        fi
+    else
+        echo "  ❌ Размеры окон — целые числа (байты)."
+    fi
+    pause
+}
+
+hysteria_detail_menu() {
+    while true; do
+        clear
+        local act state listen port obfs mt mtarget cert key bu bd icb acl
+        systemctl is-active --quiet "$SERVICE" 2>/dev/null && state="💚 работает" || state="🔴 остановлена"
+        listen=$(hy_listen_raw); port=$(get_port)
+        hy_obfs_on && obfs="salamander (пароль задан)" || obfs="выключена"
+        mt=$(hy_masq_type); mtarget=$(hy_masq_target)
+        cert=$(hy_cert_path); key=$(hy_key_path)
+        bu=$(bw_up_get); bd=$(bw_down_get); icb=$(icbw_get)
+        rublock_enabled && acl="включена" || acl="выключена"
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        echo "  🌀 Hysteria2 (основной протокол, QUIC/UDP)"
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        echo "  Состояние  : $state   (автозапуск: $(systemctl is-enabled --quiet "$SERVICE" 2>/dev/null && echo да || echo нет))"
+        echo "  Слушает    : ${listen:-:?}"
+        if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
+            if ss -lun 2>/dev/null | grep -q ":$port "; then
+                echo "  Порт       : 💚 UDP $port слушается"
+            else
+                echo "  Порт       : 🔴 UDP $port не слушается"
+            fi
+        fi
+        echo "  Адрес в кл.: $(hy_link_host)   (домен/IP, который уходит в ключи)"
+        echo "  SNI в ключе: $(hy_sni)"
+        echo "  Маскарад   : ${mt:-нет}${mtarget:+ → $mtarget}"
+        echo "  Сертификат : ${cert:-не задан}"
+        echo "               ${key:-}"
+        echo "  Обфускация : $obfs"
+        echo "  Bandwidth  : ↓ ${bd:-∞} · ↑ ${bu:-∞}   (Brutal-hint; режим: $([ "$icb" = true ] && echo BBR || echo Brutal))"
+        echo "  QUIC       : stream $(format_bytes "$(quic_get initStreamReceiveWindow)")/$(format_bytes "$(quic_get maxStreamReceiveWindow)") · conn $(format_bytes "$(quic_get initConnReceiveWindow)")/$(format_bytes "$(quic_get maxConnReceiveWindow)")"
+        echo "  Тайм-ауты  : idle $(quic_get maxIdleTimeout) · keepalive $(quic_get keepAlivePeriod)"
+        echo "  Учёт (API) : $(hy_stats_listen)   (secret $( [ -n "$(hy_stats_secret)" ] && echo задан || echo НЕТ))"
+        echo "  РФ-сервисы : $acl"
+        is_restart_pending && echo "  ⚠️  изменения конфига ждут перезапуска (r)"
+        echo ""
+        echo "  1. Адрес прослушивания (bind IP)"
+        echo "  2. Порт UDP"
+        echo "  3. Пароль обфускации salamander (пусто — выключить)"
+        echo "  4. Маскарад (что отдаёт сервер без ключа)"
+        echo "  5. Сертификат и ключ TLS"
+        echo "  6. Bandwidth (Brutal-hint) и режим перегрузки"
+        echo "  7. QUIC-окна и тайм-ауты"
+        echo "  8. Домен/IP Hysteria в ключах (адрес для клиента)"
+        echo "  9. SNI Hysteria в ключах"
+        echo " 10. Блокировка РФ-сервисов на ноде"
+        echo "  e. $([ "$state" = "💚 работает" ] && echo 'Выключить' || echo 'Включить') Hysteria2"
+        echo "  r. Перезапустить (применить конфиг) · t. Проверить связность"
+        echo "  0. ↩  Назад"
+        echo ""
+        local c; ask c "  Что изменить: "
+        case "$c" in
+            ""|0) return ;;
+            1)
+                echo "  0.0.0.0 — все интерфейсы (обычно так и надо). Свой IP — слушать только его."
+                local v; ask v "  Адрес [$(hy_listen_addr)]: "
+                [ -n "$v" ] && { hy_set_listen "$v" "$(get_port)" && echo "  ✅ Адрес изменён (нужен перезапуск)." || echo "  ❌ Не удалось."; }
+                pause ;;
+            2)
+                local v; ask v "  Порт UDP [$(get_port)]: "
+                if [ -n "$v" ]; then
+                    if hy_set_listen "$(hy_listen_addr)" "$v"; then
+                        ensure_proto_ports_open >/dev/null 2>&1
+                        echo "  ✅ Порт $v сохранён. Откройте его в файрволе/панели хостера и перезапустите (r)."
+                    else
+                        echo "  ❌ Порт — число 1..65535."
+                    fi
+                fi
+                pause ;;
+            3)
+                echo "  Пусто — выключить обфускацию (не рекомендуется: без неё QUIC узнаваем)."
+                local v; ask v "  Новый пароль (Enter — оставить, «-» — выключить): "
+                case "$v" in
+                    '') ;;
+                    '-') hy_set_obfs "" && echo "  ⚪ Обфускация выключена." || echo "  ❌ Не удалось." ;;
+                    *)   hy_set_obfs "$v" && echo "  ✅ Пароль обфускации обновлён (ключи перевыпустятся)." || echo "  ❌ Не удалось." ;;
+                esac
+                sub_refresh >/dev/null 2>&1
+                pause ;;
+            4)
+                echo "  file — отдать локальную страницу (папка), url — проксировать чужой сайт."
+                local v; ask v "  Тип (file/url/off, Enter — оставить): "
+                case "$v" in
+                    file) local d; ask d "  Папка [$(hy_masq_file)]: "; [ -n "$d" ] && { hy_set_masquerade file "$d" && echo "  ✅" || echo "  ❌"; } ;;
+                    url)  local u; ask u "  URL [$(hy_masq_url)]: ";   [ -n "$u" ] && { hy_set_masquerade url "$u"  && echo "  ✅" || echo "  ❌"; } ;;
+                    off)  hy_set_masquerade off && echo "  ⚪ Маскарад выключен." || echo "  ❌" ;;
+                esac
+                pause ;;
+            5)
+                echo "  Пути к файлам сертификата и ключа (PEM). Enter — оставить."
+                local cr kk
+                ask cr "  cert [${cert:-}]: "; ask kk "  key  [${key:-}]: "
+                if [ -n "$cr$kk" ]; then
+                    hy_set_cert "${cr:-$cert}" "${kk:-$key}" && echo "  ✅ Сертификат обновлён." || echo "  ❌ Файлы не читаются или ошибка записи."
+                fi
+                pause ;;
+            6)
+                echo "  Bandwidth — потолок для Brutal-клиентов (напр. 100 mbps). Пусто — снять."
+                local u d
+                ask u "  up   [${bu:-∞}]: "; ask d "  down [${bd:-∞}]: "
+                if [ -n "$u$d" ]; then
+                    hy_set_bandwidth "$u" "$d" && echo "  ✅ Bandwidth сохранён." || echo "  ❌ Ошибка записи."
+                fi
+                echo "  Режим: $([ "$icb" = true ] && echo 'BBR (честное деление)' || echo 'Brutal (по заявке клиента)')"
+                local m; ask m "  Переключить на $([ "$icb" = true ] && echo Brutal || echo BBR)? (y/N): "
+                is_yes "$m" && { set_ignore_client_bw "$([ "$icb" = true ] && echo false || echo true)" && echo "  ✅ Режим изменён."; }
+                pause ;;
+            7) _hy_edit_quic ;;
+            8)
+                echo "  Адрес, который клиент видит в ключе. Пусто — общий адрес ноды ($(link_host))."
+                echo "  Нужен, когда Hysteria доступна через релей/другой IP, а не напрямую."
+                local v; ask v "  Домен/IP [$(node_get HY2_LINK_HOST)]: "
+                node_set HY2_LINK_HOST "$v"; sub_refresh >/dev/null 2>&1
+                echo "  ✅ Сохранено, подписки перевыпущены."
+                pause ;;
+            9)
+                echo "  SNI в ключе. Пусто — домен ноды (по нему выписан сертификат)."
+                local v; ask v "  SNI [$(node_get HY2_SNI)]: "
+                node_set HY2_SNI "$v"; sub_refresh >/dev/null 2>&1
+                echo "  ✅ Сохранено, подписки перевыпущены."
+                pause ;;
+            10)
+                if rublock_enabled; then
+                    local v; ask v "  Выключить блокировку РФ-сервисов? (y/N): "
+                    is_yes "$v" && { node_set RU_BLOCK 0; rublock_sync >/dev/null 2>&1; echo "  ⚪ Выключена."; }
+                else
+                    local v; ask v "  Включить блокировку РФ-сервисов на ноде? (y/N): "
+                    is_yes "$v" && { node_set RU_BLOCK 1; rublock_sync >/dev/null 2>&1; echo "  💚 Включена."; }
+                fi
+                pause ;;
+            e|E) _hy_toggle_service ;;
+            r|R) restart_hysteria; pause ;;
+            t|T) proto_selftest_screen ;;
+            *) echo "  ❌ Неверный выбор!"; sleep 1 ;;
+        esac
+    done
+}
+
 protocols_menu() {
     while true; do
         clear
@@ -32,33 +215,37 @@ protocols_menu() {
         proto_ss_enabled     && ss="💚 вкл" || ss="⚪ выкл"
         proto_tuic_enabled   && ts="💚 вкл" || ts="⚪ выкл"
         proto_trojan_enabled && tj="💚 вкл" || tj="⚪ выкл"
-        echo "  1. VLESS + REALITY (TCP+Vision): $vs   (TCP $(proto_vless_port))"
-        echo "  2. Shadowsocks-2022            : $ss   (TCP $(proto_ss_port), $(proto_ss_method))"
-        echo "  3. TUIC v5                     : $ts   (UDP $(proto_tuic_port))"
-        echo "  4. Trojan / WebSocket + TLS    : $tj   (TCP $(proto_trojan_port))"
-        echo "  5. VLESS + REALITY + XHTTP     : $vx   (TCP $(proto_vlessx_port))  — резерв к п.1"
+        local hs
+        if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then hs="💚 вкл"; else hs="⚪ выкл"; fi
+        echo "  1. Hysteria2 (основной)        : $hs   (UDP $(get_port), obfs $(hy_obfs_on && echo salamander || echo выкл))"
+        echo "  2. VLESS + REALITY (TCP+Vision): $vs   (TCP $(proto_vless_port))"
+        echo "  3. Shadowsocks-2022            : $ss   (TCP $(proto_ss_port), $(proto_ss_method))"
+        echo "  4. TUIC v5                     : $ts   (UDP $(proto_tuic_port))"
+        echo "  5. Trojan / WebSocket + TLS    : $tj   (TCP $(proto_trojan_port))"
+        echo "  6. VLESS + REALITY + XHTTP     : $vx   (TCP $(proto_vlessx_port))  — резерв к п.2"
         echo ""
         echo "  Сервисы: Xray $(_proto_svc_state "$XRAY_SERVICE") · sing-box $(_proto_svc_state "$SINGBOX_SERVICE")"
         echo ""
         echo "  Номер протокола — открыть его настройки (адрес, порт, параметры,"
         echo "  включение/выключение). Ничего не удаляется выбором номера."
         echo ""
-        echo "  6. ⚙  Все параметры одной таблицей (порты, шифр SS, REALITY dest/SNI, пути)"
-        echo "  7. 🔁 Переустановить/пересобрать сервисы (bootstrap)"
-        echo "  8. 🔍 Диагностика (версии бинарников, статус, порты)"
-        echo "  9. 🌐 Протоколы по нодам кластера"
+        echo "  7. ⚙  Все параметры одной таблицей (порты, шифр SS, REALITY dest/SNI, пути)"
+        echo "  8. 🔁 Переустановить/пересобрать сервисы (bootstrap)"
+        echo "  9. 🔍 Диагностика (версии бинарников, статус, порты)"
+        echo " 10. 🌐 Протоколы по нодам кластера"
         echo "  0. ↩  Назад"
         echo ""
         local choice
         ask choice "  Выберите: "
         case "$choice" in
-            1) proto_detail_menu vless  "VLESS + REALITY (TCP+Vision)" ;;
-            2) proto_detail_menu ss     "Shadowsocks-2022" ;;
-            3) proto_detail_menu tuic   "TUIC v5" ;;
-            4) proto_detail_menu trojan "Trojan / WebSocket + TLS" ;;
-            5) proto_detail_menu vlessx "VLESS + REALITY + XHTTP" ;;
-            6) proto_params_menu ;;
-            7)
+            1) hysteria_detail_menu ;;
+            2) proto_detail_menu vless  "VLESS + REALITY (TCP+Vision)" ;;
+            3) proto_detail_menu ss     "Shadowsocks-2022" ;;
+            4) proto_detail_menu tuic   "TUIC v5" ;;
+            5) proto_detail_menu trojan "Trojan / WebSocket + TLS" ;;
+            6) proto_detail_menu vlessx "VLESS + REALITY + XHTTP" ;;
+            7) proto_params_menu ;;
+            8)
                 echo ""
                 if ! proto_any_enabled; then
                     echo "  Нет включённых протоколов — включать нечего."
@@ -81,8 +268,8 @@ protocols_menu() {
                 fi
                 pause
                 ;;
-            8) proto_diagnose_menu ;;
-            9) proto_cluster_screen ;;
+            9) proto_diagnose_menu ;;
+            10) proto_cluster_screen ;;
             0) return ;;
             *) echo "  ❌ Неверный выбор!"; sleep 1 ;;
         esac
@@ -285,8 +472,10 @@ _proto_toggle() {   # name human
 # Xray-протоколов.
 _proto_params_table() {
     cat <<'TBL'
+PROTO_VLESS_HOST|proto_vless_host|Адрес/домен VLESS в ключе|domain|пусто = общий адрес ноды|vless
 PROTO_VLESS_PORT|proto_vless_port|Порт TCP+Vision|port|443/80 заняты Caddy|vless
 PROTO_VLESS_FP|proto_vless_fp|Отпечаток ClientHello|choice:chrome,firefox,safari,ios,edge,random,randomized|маскировка под браузер (uTLS)|vless
+PROTO_VLESSX_HOST|proto_vlessx_host|Адрес/домен VLESS-X в ключе|domain|пусто = общий адрес ноды|vlessx
 PROTO_VLESSX_PORT|proto_vlessx_port|Порт XHTTP (резерв)|port|свой порт, рядом с основным|vlessx
 PROTO_VLESSX_FP|proto_vlessx_fp|Отпечаток ClientHello|choice:chrome,firefox,safari,ios,edge,random,randomized|XHTTP похож на HTTP/2, chrome частотнее|vlessx
 PROTO_XHTTP_PATH|proto_xhttp_path|Путь XHTTP|path|например /dl|vlessx
@@ -294,10 +483,13 @@ PROTO_XHTTP_MODE|proto_xhttp_mode|Режим XHTTP в ссылке|choice:stream
 PROTO_REALITY_DEST|proto_reality_dest|REALITY — dest (куда ходит сам сервер)|hostport|ОБЯЗАТЕЛЬНО с портом; штатно 127.0.0.1:443|reality
 PROTO_REALITY_SNI|proto_reality_sni|REALITY — SNI (имя в ключе клиента)|domain|A-запись обязана вести на ЭТУ ноду|reality
 PROTO_SPX|proto_spx|REALITY — spiderX|path|дефолт /, меняют редко|reality
+PROTO_TROJAN_HOST|proto_trojan_host|Адрес/домен Trojan в ключе|domain|пусто = общий адрес ноды|trojan
 PROTO_TROJAN_PORT|proto_trojan_port|Порт|port||trojan
 PROTO_TROJAN_WS_PATH|proto_trojan_ws_path|Путь WebSocket|path|например /ws|trojan
+PROTO_SS_HOST|proto_ss_host|Адрес/домен SS в ключе|domain|пусто = общий адрес ноды|ss
 PROTO_SS_PORT|proto_ss_port|Порт|port||ss
 PROTO_SS_METHOD|proto_ss_method|Шифр|choice:2022-blake3-aes-128-gcm,2022-blake3-aes-256-gcm|128 быстрее|ss
+PROTO_TUIC_HOST|proto_tuic_host|Адрес/домен TUIC в ключе|domain|пусто = общий адрес ноды|tuic
 PROTO_TUIC_PORT|proto_tuic_port|Порт (UDP)|port||tuic
 PROTO_TUIC_CC|proto_tuic_cc|Контроль перегрузки|choice:bbr,cubic,new_reno|на потерях обычно bbr|tuic
 PROTO_TUIC_URM|proto_tuic_urm|Режим UDP|choice:native,quic||tuic

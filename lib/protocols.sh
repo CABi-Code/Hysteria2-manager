@@ -79,6 +79,22 @@ proto_ss_port()    { local p; p=$(proto_get PROTO_SS_PORT);    echo "${p:-8388}"
 proto_tuic_port()  { local p; p=$(proto_get PROTO_TUIC_PORT);  echo "${p:-2053}"; }
 proto_trojan_port()    { local p; p=$(proto_get PROTO_TROJAN_PORT);    echo "${p:-8444}"; }
 proto_trojan_ws_path() { local p; p=$(proto_get PROTO_TROJAN_WS_PATH); echo "${p:-/}"; }
+
+# Адрес (домен или IP) КОНКРЕТНОГО протокола в ключе. Пусто — общий адрес ноды.
+# Нужен, когда протокол доступен через другой вход/релей, чем остальные, или
+# когда у протокола свой домен. Порт у каждого протокола и так свой.
+proto_vless_host()  { proto_get PROTO_VLESS_HOST; }
+proto_vlessx_host() { proto_get PROTO_VLESSX_HOST; }
+proto_ss_host()     { proto_get PROTO_SS_HOST; }
+proto_trojan_host() { proto_get PROTO_TROJAN_HOST; }
+proto_tuic_host()   { proto_get PROTO_TUIC_HOST; }
+
+# name default -> адрес для ссылки: свой у протокола, иначе default.
+proto_link_ip() {   # name default
+    local h
+    h=$(proto_get "PROTO_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')_HOST")
+    printf '%s' "${h:-$2}"
+}
 proto_ss_method()  { local m; m=$(proto_get PROTO_SS_METHOD);  echo "${m:-2022-blake3-aes-128-gcm}"; }
 proto_ss_keylen()  { case "$(proto_ss_method)" in *aes-256*) echo 32 ;; *) echo 16 ;; esac; }
 # REALITY-цель («домен-прикрытие»). ЧУЖОЙ ПОПУЛЯРНЫЙ ДОМЕН СТАВИТЬ НЕЛЬЗЯ:
@@ -906,6 +922,7 @@ proto_sync_users() {
 # пустой строки лишней — вызывающий добавляет их в общий список к hysteria2://).
 proto_build_vless() {   # user pass ip tag
     local user="$1" pass="$2" ip="$3" tag="$4"
+    ip=$(proto_link_ip vless "$ip")
     tag=${tag//\{protocol\}/VLESS}   # {protocol} — метка этого ключа
     # VLESS-Vision-REALITY поверх TCP. flow ОБЯЗАН совпадать с инбаундом
     # (xtls-rprx-vision), иначе uplink рвётся/встаёт в 0. fp=firefox — uTLS-
@@ -918,6 +935,7 @@ proto_build_vless() {   # user pass ip tag
 }
 proto_build_vlessx() {   # user pass ip tag
     local user="$1" pass="$2" ip="$3" tag="$4"
+    ip=$(proto_link_ip vlessx "$ip")
     tag=${tag//\{protocol\}/VLESS-X}   # {protocol} — метка этого ключа
     # VLESS+REALITY поверх XHTTP. flow ОТСУТСТВУЕТ намеренно: Vision с XHTTP
     # невалиден, инбаунд отдаёт клиентам flow:"" — параметры обязаны совпадать.
@@ -935,6 +953,7 @@ proto_build_vlessx() {   # user pass ip tag
 }
 proto_build_ss() {   # user pass ip tag
     local user="$1" pass="$2" ip="$3" tag="$4" userinfo
+    ip=$(proto_link_ip ss "$ip")
     tag=${tag//\{protocol\}/SS22}   # {protocol} — метка этого ключа
     # SIP002: userinfo = base64url(method:password). В мультипользовательском
     # SS-2022 (EIH) инбаунд имеет общий iPSK + личный uPSK, и клиент ОБЯЗАН
@@ -945,6 +964,7 @@ proto_build_ss() {   # user pass ip tag
 }
 proto_build_tuic() {   # user pass ip tag
     local user="$1" pass="$2" ip="$3" tag="$4"
+    ip=$(proto_link_ip tuic "$ip")
     tag=${tag//\{protocol\}/TUIC}   # {protocol} — метка этого ключа
     # allow_insecure только на запасном самоподписанном серте: с настоящим он
     # лишний, а часть клиентов на такой ключ вообще не идёт (см. proto_sync_certs).
@@ -957,6 +977,7 @@ proto_build_tuic() {   # user pass ip tag
 
 proto_build_trojan() {   # user pass ip tag
     local user="$1" pass="$2" ip="$3" tag="$4"
+    ip=$(proto_link_ip trojan "$ip")
     tag=${tag//\{protocol\}/TROJAN}   # {protocol} — метка этого ключа
     # allowInsecure в Xray-core УДАЛЁН (мигрировал в pinnedPeerCertSha256), так
     # что на самоподписанном серте Trojan для Xray-клиентов нерабочий в принципе.

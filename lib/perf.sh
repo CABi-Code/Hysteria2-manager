@@ -857,3 +857,135 @@ perf_report() {
     fi
     echo "  ══════════════════════════════════════════════════════════"
 }
+
+# ================================================================
+# HYSTERIA 2: настройки самого протокола (config.yaml)
+#
+# Раньше listen/obfs/masquerade/сертификат/bandwidth задавались только
+# установщиком: поменять их из меню было нечем, и «настройки протокола» были
+# настройками одних лишь Xray/sing-box. Теперь у Hysteria своя карточка рядом с
+# остальными протоколами (lib/ui_protocols.sh), а правка идёт теми же
+# проверенными примитивами: backup → правка → YAML-проверка → откат при ошибке.
+# ================================================================
+
+# ---- listen ----
+hy_listen_raw()  { grep -oP '^\s*listen:\s*\K\S+' "$CONFIG" 2>/dev/null | head -1; }
+# Адрес прослушивания без порта. «:38268» (все интерфейсы) → 0.0.0.0.
+hy_listen_addr() {
+    local l; l=$(hy_listen_raw)
+    [ -n "$l" ] || { printf '0.0.0.0'; return; }
+    printf '%s' "${l%:*}" | sed 's/^\[\(.*\)\]$/\1/' | grep -q . && printf '%s' "${l%:*}" | sed 's/^\[\(.*\)\]$/\1/' || printf '0.0.0.0'
+}
+hy_listen_port() { get_port; }
+
+# Переписать строку listen. addr может быть пустым/0.0.0.0 — тогда «:порт».
+hy_set_listen() {   # addr port
+    local addr="$1" port="$2" tmp val
+    [[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || return 1
+    case "$addr" in
+        ""|0.0.0.0|"*") val=":$port" ;;
+        \[*\])          val="${addr}:$port" ;;
+        *:*)            [[ "$addr" =~ ^[0-9a-fA-F:]+$ ]] && val="[${addr}]:$port" || val="${addr}:$port" ;;
+        *)              val="${addr}:$port" ;;
+    esac
+    _perf_backup
+    tmp=$(mktemp) || return 1
+    awk -v v="$val" 'BEGIN{done=0} /^listen:/ && !done { print "listen: " v; done=1; next } { print }' \
+        "$CONFIG" > "$tmp" && cat "$tmp" > "$CONFIG"; rm -f "$tmp"
+    _perf_commit || return 1
+    [ "$(hy_listen_raw)" = "$val" ] || { _perf_restore; return 1; }
+    return 0
+}
+
+# ---- obfs (salamander) ----
+hy_obfs_type() { _perf_block_get obfs type; }
+hy_obfs_pass() { get_obfs_pass; }
+hy_obfs_on()   { [ -n "$(hy_obfs_pass)" ]; }
+
+# Пароль обфускации. Пустой аргумент — выключить obfs совсем.
+hy_set_obfs() {   # [password]
+    local pass="$1"
+    _perf_backup
+    _perf_del_block obfs
+    if [ -n "$pass" ]; then
+        { echo ""
+          echo "obfs:"
+          echo "  type: salamander"
+          echo "  salamander:"
+          echo "    password: \"$pass\""
+        } >> "$CONFIG"
+    fi
+    _perf_commit || return 1
+    [ "$(hy_obfs_pass)" = "$pass" ] || { _perf_restore; return 1; }
+    return 0
+}
+
+# ---- masquerade ----
+hy_masq_type()   { _perf_block_get masquerade type; }
+hy_masq_file()   { awk '/^masquerade:/{m=1;next} m&&/^[^[:space:]]/{m=0} m&&/^[[:space:]]+dir:/{sub(/^[[:space:]]+dir:[[:space:]]*/,"");print;exit}' "$CONFIG" 2>/dev/null; }
+hy_masq_url()    { awk '/^masquerade:/{m=1;next} m&&/^[^[:space:]]/{m=0} m&&/^[[:space:]]+url:/{sub(/^[[:space:]]+url:[[:space:]]*/,"");print;exit}' "$CONFIG" 2>/dev/null; }
+hy_masq_target() {
+    case "$(hy_masq_type)" in
+        file) hy_masq_file ;;
+        url|proxy) hy_masq_url ;;
+    esac
+}
+
+# type: file dir | url https://... | off
+hy_set_masquerade() {   # type [target]
+    local type="$1" target="$2"
+    _perf_backup
+    _perf_del_block masquerade
+    case "$type" in
+        file)
+            [ -n "$target" ] || { _perf_restore; return 1; }
+            { echo ""; echo "masquerade:"; echo "  type: file"; echo "  file:"; echo "    dir: $target"; } >> "$CONFIG" ;;
+        url)
+            [[ "$target" =~ ^https?:// ]] || { _perf_restore; return 1; }
+            { echo ""; echo "masquerade:"; echo "  type: proxy"; echo "  proxy:"; echo "    url: $target"; echo "    rewriteHost: true"; } >> "$CONFIG" ;;
+        off) : ;;
+        *) _perf_restore; return 1 ;;
+    esac
+    _perf_commit || return 1
+    local want=""
+    case "$type" in file) want=file ;; url) want=proxy ;; esac
+    [ "$(hy_masq_type)" = "$want" ] || { _perf_restore; return 1; }
+    return 0
+}
+
+# ---- TLS-сертификат ----
+hy_cert_path() { grep -oP '^\s*cert:\s*\K\S+' "$CONFIG" 2>/dev/null | head -1; }
+hy_key_path()  { grep -oP '^\s*key:\s*\K\S+'  "$CONFIG" 2>/dev/null | head -1; }
+hy_set_cert() {   # crt key
+    local crt="$1" key="$2" tmp
+    [ -r "$crt" ] && [ -r "$key" ] || return 1
+    _perf_backup
+    tmp=$(mktemp) || return 1
+    awk -v c="$crt" -v k="$key" '
+        /^[[:space:]]*cert:/ && !dc { print "  cert: " c; dc=1; next }
+        /^[[:space:]]*key:/  && !dk { print "  key: "  k; dk=1; next }
+        { print }' "$CONFIG" > "$tmp" && cat "$tmp" > "$CONFIG"; rm -f "$tmp"
+    _perf_commit || return 1
+    [ "$(hy_cert_path)" = "$crt" ] && [ "$(hy_key_path)" = "$key" ] || { _perf_restore; return 1; }
+    return 0
+}
+
+# ---- bandwidth (Brutal-hint для клиентов, которые сами присылают полосу) ----
+hy_set_bandwidth() {   # up down; пусто = снять блок
+    local up="$1" down="$2"
+    _perf_backup
+    _perf_del_block bandwidth
+    if [ -n "$up$down" ]; then
+        { echo ""; echo "bandwidth:"; [ -n "$up" ] && echo "  up: $up"; [ -n "$down" ] && echo "  down: $down"; } >> "$CONFIG"
+    fi
+    _perf_commit || return 1
+    [ "$(bw_up_get)" = "$up" ] && [ "$(bw_down_get)" = "$down" ] || { _perf_restore; return 1; }
+    return 0
+}
+
+# ---- trafficStats (служебный API учёта; чинится автоматически, но показать надо) ----
+hy_stats_listen() { _perf_block_get trafficStats listen; }
+hy_stats_secret() { _perf_block_get trafficStats secret; }
+
+# ---- ACL (блокировка РФ-сервисов, см. lib/rublock.sh) ----
+hy_acl_present() { grep -q '^acl:' "$CONFIG" 2>/dev/null; }

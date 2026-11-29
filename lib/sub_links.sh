@@ -83,6 +83,8 @@ build_user_link() {
     local ip="${3:-$(link_host)}" port="${4:-$(get_port)}"
     local obfs="${5:-$(get_obfs_pass)}" sni="${6:-$(get_sni)}"
     local tag="${7:-$user}" insec="&insecure=1"
+    # Свой адрес у Hysteria (карточка протокола). Пусто — общий адрес ноды.
+    declare -F hy_link_host >/dev/null 2>&1 && ip=$(hy_link_host)
     # {protocol} — своя метка у каждого ключа (у юзера ключи разных протоколов).
     # Подставляется здесь, а не в render_tag: там протокол ещё не известен. HY2.
     tag=${tag//\{protocol\}/HY2}
@@ -92,6 +94,9 @@ build_user_link() {
     if declare -F proto_tls_trusted >/dev/null 2>&1 && proto_tls_trusted; then
         insec=""; sni=$(node_host 2>/dev/null || echo "$sni")
     fi
+    # Явный SNI из карточки Hysteria сильнее вычисленного: админ мог выписать
+    # серт на другое имя или поставить перед нодой фронт.
+    declare -F hy_sni >/dev/null 2>&1 && sni=$(hy_sni)
     # Подпись ОБЯЗАНА быть urlencode: в ней пробелы, «|» и эмодзи, а сырой
     # пробел в URI недопустим — строгий парсер клиента такую ссылку отбросит.
     # Остальные протоколы гоняют тег через тот же _proto_urlenc.

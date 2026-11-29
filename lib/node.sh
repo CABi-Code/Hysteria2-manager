@@ -87,6 +87,13 @@ link_host() {
     node_ip
 }
 
+# Адрес и SNI КОНКРЕТНО для Hysteria-ключей. Пусто — общий адрес ноды и домен
+# из конфига. Нужно, когда Hysteria доступна не на том же IP/домене, что
+# остальные протоколы (релей, отдельный вход), либо когда серт выписан на другое
+# имя. Правятся в карточке Hysteria (lib/ui_protocols.sh).
+hy_link_host() { local h; h=$(node_get HY2_LINK_HOST); [ -n "$h" ] && printf '%s' "$h" || link_host; }
+hy_sni()       { local s; s=$(node_get HY2_SNI);       [ -n "$s" ] && printf '%s' "$s" || get_sni; }
+
 # ---- Оформление подписки (что видит пользователь в клиенте) ----
 # Метка ноды (название сервера в клиенте; можно с эмодзи/флагом). По умолчанию — имя ноды.
 node_label()       { local l; l=$(node_get NODE_LABEL); echo "${l:-$(node_name)}"; }
