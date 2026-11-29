@@ -123,8 +123,11 @@ build_user_all_links() {
         # Ключи остальных нод кластера из манифестов пиров (все их протоколы).
         [ -d "$PEERS_DIR" ] && cat "$PEERS_DIR"/*.manifest 2>/dev/null \
             | awk -F'\t' -v u="$user" '$1==u{print $2}'
-    } | grep -v '^$' | awk '
+    } | grep -v '^$' | awk -v sd="$(_sub_desc_flag)" '
         {
+          # Хвост Happ (?serverDescription=) Hiddify показывает как имя сервера.
+          # Вырезаем его из ЛЮБОЙ ссылки — и своей, и чужой из манифеста.
+          if (!sd) sub(/[?&]serverDescription=[^#]*$/,"")
           # Санитайз {protocol} от старых нод (см. regen_subscriptions).
           if (index($0,"{protocol}")>0) {
             lbl="KEY"
@@ -488,8 +491,12 @@ regen_user_subscription() {   # user [ip port obfs sni]
                     proto_user_uris "$user" "$lp" "$ip" "$(render_tag "$user")"
                 [ -d "$PEERS_DIR" ] && cat "$PEERS_DIR"/*.manifest 2>/dev/null \
                     | awk -F'\t' -v u="$user" '$1==u{print $2}'
-            } | sub_filter_protocols "$user" | grep -v '^$' | awk '
+            } | sub_filter_protocols "$user" | grep -v '^$' | awk -v sd="$(_sub_desc_flag)" '
                 {
+                  # Хвост Happ (?serverDescription=) Hiddify показывает как имя
+                  # сервера. Вырезаем из ЛЮБОЙ ссылки: и своей, и пришедшей из
+                  # манифеста пира (там фрагмент уже испечён). См. sub_frag.
+                  if (!sd) sub(/[?&]serverDescription=[^#]*$/,"")
                   # Санитайз: старые ноды кластера не умеют подставлять
                   # {protocol} и присылают его литералом. Символы {} в
                   # #фрагменте ломают парсер клиента, и такие ключи (а с

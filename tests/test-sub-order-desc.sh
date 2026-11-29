@@ -48,9 +48,12 @@ shuffled=$(printf '%s\n' "$in" | tac)
     || fail "порядок зависит от входного порядка"
 
 # Описание: подпись остаётся читаемой, base64 декодируется обратно.
+# По умолчанию описания ВЫКЛЮЧЕНЫ (Hiddify показывает хвост как имя сервера),
+# поэтому тест включает SUB_DESC явно — как это сделал бы админ в настройках.
 proto_ss_method() { printf '2022-blake3-aes-128-gcm'; }
 proto_tuic_cc()   { printf 'bbr'; }
 _proto_urlenc()   { printf '%s' "$1" | sed 's/ /%20/g'; }
+node_set SUB_DESC 1
 frag=$(sub_frag 'Метка | SS22' "$(sub_desc_for SS22)")
 case "$frag" in *'?serverDescription='*) ;; *) fail "описание не попало в #фрагмент" ;; esac
 label=${frag%%\?*}
@@ -62,5 +65,12 @@ desc=$(printf '%s' "$desc_b64" | base64 -d 2>/dev/null)
 
 # Без описания — ровно прежний #фрагмент, без хвоста.
 [ "$(sub_frag 'Метка')" = 'Метка' ] || fail "sub_frag добавил хвост без описания"
+
+# Выключено (по умолчанию) — описание не попадает даже при переданном desc.
+node_set SUB_DESC ''
+[ "$(sub_frag 'Метка' 'что-то')" = 'Метка' ] || fail "SUB_DESC=выкл, а хвост добавился"
+[ "$(_sub_desc_flag)" = 0 ] || fail "флаг SUB_DESC не 0 при выключенном описании"
+node_set SUB_DESC 1
+[ "$(_sub_desc_flag)" = 1 ] || fail "флаг SUB_DESC не 1 при включённом описании"
 
 echo "✅ порядок ключей и описание протокола в порядке"

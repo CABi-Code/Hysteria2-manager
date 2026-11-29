@@ -94,6 +94,12 @@ node_label()       { local l; l=$(node_get NODE_LABEL); echo "${l:-$(node_name)}
 # {protocol} (HY2/VLESS/SS22/TUIC) подставляется ПОЗЖЕ, при сборке каждого URI —
 # в render_tag протокол ещё не известен (см. build_user_link и proto_build_*).
 sub_tag_tmpl()     { local t; t=$(node_get SUB_TAG_TMPL); [ -z "$t" ] && t='{label}'; printf '%s' "$t"; }
+# Описание протокола в #фрагменте (?serverDescription=). Happ показывает его
+# второй строкой, Hiddify — сырым хвостом в имени сервера. Поэтому по умолчанию
+# выключено; включается Настройки → Подписка → «Описание протокола».
+sub_desc_enabled() { [ "$(node_get SUB_DESC)" = "1" ]; }
+# Числовой флаг для awk: 1 — оставлять ?serverDescription=, 0 — вырезать.
+_sub_desc_flag()  { sub_desc_enabled && printf '1' || printf '0'; }
 # Использует ли шаблон плейсхолдер {online} (общий онлайн ЭТОЙ ноды)? Если да —
 # перед генерацией подписи/манифеста нужен свежий онлайн (refresh_online). Каждая
 # нода печёт СВОЙ онлайн в свой манифест; ключи чужих нод в подписке несут онлайн
@@ -182,9 +188,12 @@ sub_desc_for() {   # HY2|VLESS|VLESS-X|SS22|TUIC|TROJAN
 # #фрагмент ключа: urlencoded подпись + (если есть) описание протокола.
 # base64 — обычный, без URL-обёртки: Happ разбирает значение как base64 и в
 # #фрагменте символы +/= допустимы. Пустое описание — просто подпись, как раньше.
+# Включается настройкой SUB_DESC: Hiddify не знает ?serverDescription= и
+# показывает весь хвост как имя сервера (P-193), поэтому по умолчанию выключено.
 sub_frag() {   # tag [desc]
     local tag="$1" desc="${2:-}" b64
     declare -F _proto_urlenc >/dev/null 2>&1 && tag=$(_proto_urlenc "$tag")
+    declare -F sub_desc_enabled >/dev/null 2>&1 && sub_desc_enabled || desc=""
     [ -n "$desc" ] || { printf '%s' "$tag"; return 0; }
     b64=$(printf '%s' "$desc" | base64 -w0 2>/dev/null)
     [ -n "$b64" ] && tag="${tag}?serverDescription=${b64}"
@@ -281,7 +290,7 @@ plan_apply_ph() {   # text user -> text
 # подключений (см. ниже), синхронизируются тем же LWW-механизмом.
 SETTING_KEYS="SUB_TITLE SUB_TAG_TMPL SUB_UPDATE_HOURS POOL_LIMIT NODE_LIMIT
 SUB_SUPPORT_URL SUB_PAGE_URL SUB_WEB_URL SUB_ANN_URL SUB_ANN_DEMO SUB_ANN_FREE SUB_ANN_PAID SUB_HEADERS
-SUB_DEVICES_URL"
+SUB_DEVICES_URL SUB_DESC"
 
 setting_ts() { local t; t=$(node_get "${1}_TS"); [[ "$t" =~ ^[0-9]+$ ]] && echo "$t" || echo 0; }
 

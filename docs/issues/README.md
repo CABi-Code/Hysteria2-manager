@@ -171,8 +171,9 @@
 | [P-190](OPS.md#p-190) | Выключенный бот на второй ноде навсегда остаётся «бедой» | `lib/health.sh`, `lib/tgbot.sh` | [ops](OPS.md) | 🟡 |
 | [P-191](OPS.md#p-191) | «Убрал ноду на одном сервере, а она осталась» — это было локальное удаление | `lib/cluster.sh`, `lib/ui_subscription.sh` | [ops](OPS.md) | ✅ |
 | [P-192](OPS.md#p-192) | Caddy жив, но на другом IP — ключи ноды пропали из подписок, отчёт зелёный | `lib/caddy.sh`, `lib/diagnose.sh`, `lib/ui_subscription.sh` | [ops](OPS.md) | ✅ |
+| [P-193](PROTOCOLS.md#p-193) | `?serverDescription=` в ключах: Hiddify показывает хвост как имя сервера | `lib/node.sh`, `lib/sub_links.sh`, `lib/ui_subscription.sh` | [protocols](PROTOCOLS.md) | ✅ |
 
-Следующий свободный номер — **P-193**.
+Следующий свободный номер — **P-194**.
 
 Номера **P-74** и **P-75** выданы задним числом: обе линии — `main` и
 `integration-multiprotocol` — независимо заняли `P-52` и `P-53` под разные

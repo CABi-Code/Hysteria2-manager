@@ -518,6 +518,7 @@ subscription_menu() {
                     echo "  Название профиля : $(sub_title)   (плейсхолдеры: {label} {user} {name} {online})"
                     echo "  Метка этой ноды  : $(node_label)"
                     echo "  Шаблон подписи   : $(sub_tag_tmpl)   (плейсхолдеры: {label} {user} {name} {online} {protocol})"
+                    echo "  Описание проток. : $(sub_desc_enabled && echo 'вкл (Happ)' || echo 'выкл — имя без хвоста (Hiddify)')"
                     echo "  Интервал обновл. : каждые $(sub_update_hours) ч"
                     local _sup _annu _hdrs
                     _sup=$(sub_support_url); _annu=$(sub_announce_url); _hdrs=$(sub_headers_extra)
@@ -536,7 +537,8 @@ subscription_menu() {
                     echo "  5. Тексты анонса (демо / бесплатный / платный)"
                     echo "  6. Ссылки в клиенте (поддержка, страница, клик по анонсу)"
                     echo "  7. Доп. заголовки (любой параметр клиента)"
-                    echo "  8. 🔄 Получить синхронизацию (локально)"
+                    echo "  8. Описание протокола в имени ключа (Happ)"
+                    echo "  9. 🔄 Получить синхронизацию (локально)"
                     echo "  0. Назад"
                     echo "  ℹ️ Всё, кроме метки ноды, — ОБЩЕЕ для кластера (синхронизируется)."
                     echo "     Расход и срок клиент показывает сам: их отдаём всегда (subscription-userinfo)."
@@ -544,7 +546,7 @@ subscription_menu() {
                     # Перед правкой ОБЩЕЙ настройки стягиваем свежие настройки пиров,
                     # чтобы ts правки (max+1) гарантированно превысил максимум по
                     # кластеру и синхронизация не откатила её (LWW при разных часах).
-                    case "$ed" in 1|3|4|5|6|7) cluster_pull_settings ;; esac
+                    case "$ed" in 1|3|4|5|6|7|8) cluster_pull_settings ;; esac
                     case "$ed" in
                         1) echo "    Плейсхолдеры: {user} имя юзера · {label} метка ноды · {name} имя ноды · {online} онлайн сервера"
                            echo "    Примеры: Доступ   |   Доступ · {user}   |   {user} — {label}"
@@ -599,7 +601,12 @@ subscription_menu() {
                            echo "    Enter — оставить как есть · «-» — очистить список."
                            local v; ask v "  Список: "
                            case "$v" in '') ;; '-') setting_set SUB_HEADERS ''; glob_changed=1 ;; *) setting_set SUB_HEADERS "$v"; glob_changed=1 ;; esac ;;
-                        8) cluster_sync_now; pause; continue ;;
+                        8) echo "    По умолчанию выключено: Happ понимает ?serverDescription= и показывает"
+                           echo "    описание второй строкой, а Hiddify рисует весь хвост прямо в имени"
+                           echo "    сервера. Включайте, только если все клиенты — Happ-совместимые."
+                           local v; ask v "  Включить описание протокола? (y/n, Enter — оставить): "
+                           case "$v" in y|Y|yes|д|да) setting_set SUB_DESC 1; glob_changed=1 ;; n|N|no|н|нет) setting_set SUB_DESC ''; glob_changed=1 ;; esac ;;
+                        9) cluster_sync_now; pause; continue ;;
                         0) break ;;
                         *) echo "  ❌ Неверный выбор"; sleep 1; continue ;;
                     esac
