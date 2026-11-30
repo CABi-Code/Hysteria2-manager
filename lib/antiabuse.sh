@@ -260,3 +260,40 @@ abuse_status_line() {   # user
     fi
     printf '%s' "$msg"
 }
+
+# Сколько РАЗНЫХ адресов юзера СЕЙЧАС реально гонят трафик (active=1), без
+# ограничения «не больше нод». Нужен лимиту устройств: висящая сессия с другого
+# адреса (пинг, старый сокет после смены сети) — ещё не второе устройство.
+# cluster_active_device_count для жёсткой проверки намеренно ограничен числом
+# нод; здесь важно именно число адресов, иначе один телефон с двумя адресами
+# на одной ноде не отличался бы от одного.
+cluster_active_address_count() {   # user -> число
+    local user="$1" f name csv n
+    # Неполный набор модулей (тесты, частичная загрузка) — ведём себя как
+    # прежний счётчик: все подключения. В рабочем процессе все помощники есть.
+    if ! declare -F _online_count_tokens >/dev/null 2>&1 || ! declare -F _online_tokens >/dev/null 2>&1 \
+       || ! declare -F get_user_online_ips >/dev/null 2>&1 || ! declare -F get_user_active >/dev/null 2>&1; then
+        cluster_user_connections "$user" 2>/dev/null || echo 0
+        return
+    fi
+    n=$(
+        {
+            if [ "$(get_user_active "$user")" = "1" ]; then
+                _online_tokens self 1 "$(get_user_online_ips "$user" 2>/dev/null | paste -sd, -)"
+            fi
+            if [ -d "$PEERS_DIR" ]; then
+                for f in "$PEERS_DIR"/*.stats; do
+                    [ -f "$f" ] || continue
+                    name=$(basename "$f" .stats)
+                    csv=$(awk -F'\t' -v u="$user" 'NF>=7 && ($1 "")==(u "") && $7==1{print (NF>=9?$9:"-"); exit}' "$f" 2>/dev/null)
+                    [ -n "$csv" ] || continue
+                    [ "$csv" = "-" ] && csv=""
+                    _peer_ips_trusted "$f" || csv="?"   # чужая соль или устаревший файл (P-176)
+                    _online_tokens "$name" 1 "$csv"
+                done
+            fi
+        } | _online_count_tokens
+    )
+    [[ "$n" =~ ^[0-9]+$ ]] || n=0
+    echo "$n"
+}

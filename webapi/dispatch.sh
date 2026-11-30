@@ -62,6 +62,12 @@ valid_ttitle()      { [ -n "$1" ] && [ ${#1} -le 64 ] && [[ "$1" != *"|"* ]] && 
 valid_tprices()     { [[ "$1" =~ ^[0-9]+([.][0-9]{1,2})?(/[0-9]+([.][0-9]{1,2})?)*$ ]] || fail 64 bad_price "недопустимая цена"; }
 valid_tcurrencies() { [[ "$1" =~ ^[A-Z]{3}(/[A-Z]{3})*$ ]] || fail 64 bad_currency "недопустимая валюта"; }
 valid_topts()       { [[ "$1" =~ ^[A-Za-z0-9=\;.]{0,128}$ ]] || fail 64 bad_options "недопустимые опции тарифа"; }
+# Сервер в сетевом профиле — домен/IP ноды; он идёт в awk и в файл, поэтому
+# форма строгая, как у имени профиля.
+valid_server_host() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$ ]] || fail 64 bad_server "недопустимый адрес сервера"; }
+valid_proto_csv()   { [ -z "$1" ] || [[ "$1" =~ ^(\*|([a-z0-9]+)(,[a-z0-9]+)*)$ ]] || fail 64 bad_protocols "недопустимый список протоколов"; }
+valid_proxy_host()  { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$ ]] || fail 64 bad_proxy "недопустимый адрес прокси"; }
+valid_login()       { [ ${#1} -le 128 ] && [[ "$1" != *"|"* ]] && [[ "$1" != *$'\n'* ]] || fail 64 bad_login "недопустимый логин"; }
 
 # Мутации сериализуются между собой. -w 15: лучше отдать 503 busy (rc 75,
 # демон добавит Retry-After), чем висеть вечно.
@@ -178,6 +184,90 @@ case "$verb" in
         url=$(reset_subscription "$1") || fail 1 reset_failed "не удалось сбросить подписку"
         [ -n "$url" ] || fail 1 reset_failed "пустая ссылка после сброса"
         printf 'sub_url=%s\n' "$url"
+        ;;
+
+    network-state)  # <user> → server=…, slots=…, proxy=… (строки для Web API)
+        [ $# -eq 1 ] || fail 64 bad_args "network-state <user>"
+        valid_user "$1"
+        db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
+        net_state_lines "$1"
+        ;;
+
+    net-select)  # <user> <host> <0|1>
+        [ $# -eq 3 ] || fail 64 bad_args "net-select <user> <host> <0|1>"
+        valid_user "$1"; valid_server_host "$2"
+        case "$3" in 0|1) ;; *) fail 64 bad_enabled "ожидалось 0 или 1" ;; esac
+        db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
+        take_lock
+        # Политики/выданные серверы знают, занимает ли он слот. Мест нет —
+        # это доменный отказ, а не «ошибка сервера»: кабинет покажет понятный
+        # текст и предложит докупить слоты.
+        if [ "$3" = 1 ] && net_server_counts_slot "$1" "$2" \
+           && ! net_server_selected_raw "$1" "$2"; then
+            _used=$(net_slots_used "$1"); _slots=$(net_slots_get "$1")
+            [ "${_used:-0}" -ge "${_slots:-0}" ] 2>/dev/null \
+                && fail 3 server_slot_limit "достигнут лимит добавленных серверов в профиль"
+        fi
+        _old_protos=$(net_client_protos "$1" "$2")
+        net_client_set "$1" "$2" "$3" "$_old_protos" || fail 1 net_save_failed "не удалось сохранить выбор"
+        net_enforce_slots "$1"
+        proto_sync_users >/dev/null 2>&1 || true
+        regen_user_subscription "$1" >/dev/null 2>&1 || true
+        printf 'enabled=%s\n' "$(net_client_mode "$1" "$2")"
+        ;;
+
+    net-protocols)  # <user> <host> <csv|*>
+        [ $# -eq 3 ] || fail 64 bad_args "net-protocols <user> <host> <csv>"
+        valid_user "$1"; valid_server_host "$2"; valid_proto_csv "$3"
+        db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
+        take_lock
+        _csv=$(net_norm_protos "$3")
+        _enabled=1; [ -z "$_csv" ] && _enabled=0
+        net_client_set "$1" "$2" "$_enabled" "${_csv:-*}" || fail 1 net_save_failed "не удалось сохранить протоколы"
+        proto_sync_users >/dev/null 2>&1 || true
+        regen_user_subscription "$1" >/dev/null 2>&1 || true
+        printf 'protocols=%s\n' "$(net_client_protos "$1" "$2")"
+        ;;
+
+    net-proxy)  # <user> <host> <via|direct> <socks5|http> <phost> <pport> <login> <0|1|->
+        [ $# -eq 8 ] || fail 64 bad_args "net-proxy <user> <host> <mode> <type> <phost> <pport> <login> <enabled>"
+        valid_user "$1"; valid_server_host "$2"
+        case "$3" in via|direct) ;; *) fail 64 bad_mode "режим: via или direct" ;; esac
+        case "$4" in socks5|http) ;; *) fail 64 bad_mode "тип: socks5 или http" ;; esac
+        valid_proxy_host "$5"; valid_num "$6"; valid_login "$7"
+        case "$8" in 0|1|-) ;; *) fail 64 bad_enabled "ожидалось 0, 1 или -" ;; esac
+        db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
+        take_lock
+        _en=1; [ "$8" = 0 ] && _en=0
+        # Пароль приходит в окружении, а не в argv: `ps` его не видит (P-196).
+        net_proxy_set "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$_en"
+        case $? in
+            0) ;;
+            2) fail 3 private_proxy "адрес прокси ведёт во внутреннюю сеть — так нельзя" ;;
+            *) fail 1 proxy_failed "не удалось сохранить прокси" ;;
+        esac
+        declare -F sub_refresh >/dev/null && sub_refresh "$1" >/dev/null 2>&1 || true
+        printf 'proxy=ok\n'
+        ;;
+
+    net-proxy-del)  # <user> <host>
+        [ $# -eq 2 ] || fail 64 bad_args "net-proxy-del <user> <host>"
+        valid_user "$1"; valid_server_host "$2"
+        db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
+        take_lock
+        net_proxy_del "$1" "$2"
+        declare -F sub_refresh >/dev/null && sub_refresh "$1" >/dev/null 2>&1 || true
+        printf 'removed=1\n'
+        ;;
+
+    set-server-slots)  # <user> <N>
+        [ $# -eq 2 ] || fail 64 bad_args "set-server-slots <user> <N>"
+        valid_user "$1"; valid_num "$2"
+        db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
+        take_lock
+        net_slots_set "$1" "$2" || fail 1 slots_failed "не удалось сохранить число слотов"
+        net_enforce_slots "$1"
+        printf 'server_slots=%s\n' "$(net_slots_get "$1")"
         ;;
 
     erase)       # <user> — стереть ВСЕ следы человека (право на забвение)

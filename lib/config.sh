@@ -211,10 +211,23 @@ SUB_LIMIT_FILE="$DATA_DIR/device_limit"
 # (метки — в USERLIMITS_TS_FILE, «user|ts»), как срок действия. См. lib/limits.sh.
 USERLIMITS_FILE="$DATA_DIR/userlimits.dat"
 USERLIMITS_TS_FILE="$DATA_DIR/userlimits_ts.dat"
+# Сетевой профиль (lib/netprofile.sh): что человеку доступно и что он выбрал.
+# Все четыре файла кластерные, LWW по ts; политика сервера — факт о САМОЙ ноде,
+# поэтому у неё отдельный раздел и слияния нет.
+NETACCESS_FILE="$DATA_DIR/netaccess.dat"       # user|host|mode|protocols|ts (админ)
+NETPROFILE_FILE="$DATA_DIR/netprofile.dat"     # user|host|enabled|protocols|ts (клиент)
+NETSLOTS_FILE="$DATA_DIR/netslots.dat"         # user|slots|ts
+NETPROXY_FILE="$DATA_DIR/netproxy.dat"         # user|host|mode|type|host|port|login|pass|enabled|ts
+SERVER_ACCESS_FILE="$DATA_DIR/server_access.dat" # all|limited|none|ts
 # Снимок для скрипта аутентификации: «user|hardcheck|pool_cap|node_cap|cluster_others».
 # Обновляется менеджером (cron --online-sync и после правок). Скрипт auth читает
 # его, чтобы отклонять лишние устройства. Права как у users.db (640, владелец — сервис).
 AUTHLIMITS_FILE="$DATA_DIR/authlimits.dat"
+# Кулдаун кика по лимиту устройств: «user|ts». Пилообразный кик каждую минуту
+# превращался в постоянные обрывы у человека с роумингом/CGNAT; после кика
+# даём лишнему подключению поработать и не долбим тем же самым сразу.
+DEVICE_KICK_FILE="$DATA_DIR/device_kick.dat"
+DEVICE_KICK_COOLDOWN_SEC="${DEVICE_KICK_COOLDOWN_SEC:-300}"
 # Живой маппинг «user|ip|ts» — пишет auth-скрипт на КАЖДОМ подключении (см.
 # install_auth_script в lib/migration.sh). По нему klimit_reconcile раскладывает
 # активные IP по тарифным классам скорости в реальном времени (см. lib/perf.sh).

@@ -64,6 +64,10 @@ install_auth_script() {
         echo "NODECONF=\"${NODE_CONF}\""
         echo "APISECRET=\"${API_SECRET_FILE}\""
         echo "APIPORT=\"${API_PORT}\""
+        echo "NETPROFILE=\"${NETPROFILE_FILE}\""
+        echo "NETACCESS=\"${NETACCESS_FILE}\""
+        echo "SERVERACCESS=\"${SERVER_ACCESS_FILE}\""
+        echo "NODEHOST=\"$(node_host)\""
         cat <<'AUTHEOF'
 # Внешняя аутентификация Hysteria 2 (auth.type: command).
 # Вызывается на КАЖДОЕ подключение: $1=addr, $2="user:pass", $3=tx.
@@ -101,6 +105,54 @@ awk -F: -v u="$user" -v p="$pass" '
     id=$(printf '%s' "$line" | cut -d'|' -f4)
     [ -n "$id" ] || id="$user"
 }
+
+# Сетевой профиль: сервер или протокол могли быть выключены админом/клиентом.
+# Проверка ДО слотов и записи статистики: отказ здесь — это не «лимит», а
+# «этот сервер/протокол вам не выдан», и в журнал подключений он попадать не
+# должен. Файлы читаются только если они есть: на нодах без профиля (и в
+# тестах) поведение прежнее.
+profile_allows() {   # user proto
+    local u="$1" proto="$2" policy admin amode aproto row cmode cproto
+    policy=all
+    [ -r "$SERVERACCESS" ] && policy=$(cut -d'|' -f1 "$SERVERACCESS" 2>/dev/null)
+    case "$policy" in all|limited|none) ;; *) policy=all ;; esac
+    admin=""
+    [ -r "$NETACCESS" ] && admin=$(awk -F'|' -v u="$u" -v h="$NODEHOST" \
+        '($1 "")==(u "") && ($2 "")==(h "") {print $3"|"$4; exit}' "$NETACCESS" 2>/dev/null)
+    if [ -n "$admin" ]; then
+        amode=${admin%%|*}; aproto=${admin#*|}
+        [ "$amode" = block ] && return 1
+        if [ "$amode" = grant ]; then
+            [ -z "$aproto" ] || [ "$aproto" = "*" ] && return 0
+            case ",$aproto," in *",$proto,"*) return 0 ;; esac
+            return 1
+        fi
+    fi
+    if [ "$amode" = allow ] && [ -n "$aproto" ] && [ "$aproto" != "*" ]; then
+        [ "$aproto" = "-" ] && return 1
+        case ",$aproto," in *",$proto,"*) ;; *) return 1 ;; esac
+    fi
+    [ "$policy" = none ] && return 1
+    row=""
+    [ -r "$NETPROFILE" ] && row=$(awk -F'|' -v u="$u" -v h="$NODEHOST" \
+        '($1 "")==(u "") && ($2 "")==(h "") {print $3"|"$4; exit}' "$NETPROFILE" 2>/dev/null)
+    if [ -n "$row" ]; then
+        cmode=${row%%|*}; cproto=${row#*|}
+        [ "$cmode" = 1 ] || return 1
+    else
+        # По умолчанию включены только серверы с политикой all (и выданные
+        # админом grant — эта ветка к ним не попадает).
+        [ "$policy" = all ] || return 1
+        cproto="*"
+    fi
+    [ -z "$cproto" ] || [ "$cproto" = "*" ] && return 0
+    case ",$cproto," in *",$proto,"*) return 0 ;; esac
+    return 1
+}
+
+if [ -r "$NETPROFILE" ] || [ -r "$NETACCESS" ] || [ -r "$SERVERACCESS" ]; then
+    profile_allows "$user" hy2 || exit 1
+fi
 
 # Занятый слот не пускает второе устройство. Включается на ноде:
 # SLOT_REJECT=1 в node.conf (по умолчанию выключено — это единственное место,

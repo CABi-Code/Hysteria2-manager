@@ -7,6 +7,15 @@
 # ====================== ПОДПИСКА / КЛАСТЕР ======================
 # Единая подписка: клиент добавляет одну ссылку https://<домен>/sub/<token>, а
 # нода отдаёт ключи юзера со ВСЕХ серверов кластера (статику раздаёт Caddy).
+_net_policy_label() {
+    case "$1" in
+        all) echo "всем" ;;
+        limited) echo "в пределах слотов" ;;
+        none) echo "никому" ;;
+        *) echo "$1" ;;
+    esac
+}
+
 subscription_menu() {
     while true; do
         clear
@@ -62,6 +71,10 @@ subscription_menu() {
         echo " 12. 🎨 Оформление подписки (название, метки серверов)"
         local _sm; _sm=$(node_get SYNC_MODE); [ -z "$_sm" ] && _sm=ask
         echo " 13. ⚙  Режим синхронизации после изменений (сейчас: $_sm)"
+        if declare -F net_server_access_menu >/dev/null 2>&1; then
+            local _nsp; _nsp=$(net_server_policy)
+            echo " 14. 🎚  Доступность этого сервера (сейчас: $(_net_policy_label "$_nsp"))"
+        fi
         echo "  0. ↩  Назад"
         echo ""
         local choice
@@ -640,6 +653,11 @@ subscription_menu() {
                     *) echo "  Без изменений." ;;
                 esac
                 pause
+                ;;
+            14)
+                if declare -F net_server_access_menu >/dev/null 2>&1; then
+                    net_server_access_menu
+                fi
                 ;;
             0) return ;;
             *)

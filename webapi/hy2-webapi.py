@@ -58,6 +58,12 @@ ROUTES = [
     ("GET", re.compile(r"^/v1/stats$"), "read", "h_stats"),
     ("GET", re.compile(r"^/v1/users/([^/]+)$"), "read", "h_user"),
     ("GET", re.compile(r"^/v1/users/([^/]+)/subscription$"), "read", "h_user_sub"),
+    ("GET", re.compile(r"^/v1/users/([^/]+)/network$"), "read", "h_network"),
+    ("POST", re.compile(r"^/v1/users/([^/]+)/network/server$"), "users", "h_network_server"),
+    ("POST", re.compile(r"^/v1/users/([^/]+)/network/protocols$"), "users", "h_network_protocols"),
+    ("POST", re.compile(r"^/v1/users/([^/]+)/network/proxy$"), "users", "h_network_proxy"),
+    ("DELETE", re.compile(r"^/v1/users/([^/]+)/network/proxy/([^/]+)$"), "users", "h_network_proxy_del"),
+    ("POST", re.compile(r"^/v1/users/([^/]+)/server-slots$"), "users", "h_server_slots"),
     ("GET", re.compile(r"^/v1/users/([^/]+)/devices$"), "read", "h_devices"),
     # Адреса, которые нода помнит про юзера. Заведено для экрана «мои данные» в
     # кабинете: человек вправе видеть, что о нём хранится (DATA-RETENTION.md).
@@ -133,6 +139,9 @@ class ApiError(Exception):
     def __init__(self, status, code, message, headers=None):
         self.status, self.code, self.message = status, code, message
         self.headers = headers or {}  # доп. заголовки ответа (Retry-After и т.п.)
+
+
+RE_SERVER_HOST = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$")
 
 
 def need_username(value):
@@ -322,6 +331,96 @@ class Handler(BaseHTTPRequestHandler):
         if payload is None:
             raise ApiError(404, "user_not_found", "пользователь не найден")
         return payload
+
+    def h_network(self, name):
+        user = need_username(name)
+        payload = network_payload(user)
+        if payload is None:
+            raise ApiError(404, "user_not_found", "пользователь не найден")
+        return payload
+
+    def h_network_server(self, name):
+        user = need_username(name)
+        host = self.body.get("host")
+        enabled = self.body.get("enabled")
+        if not isinstance(host, str) or not RE_SERVER_HOST.fullmatch(host):
+            raise ApiError(400, "invalid_host", "host: домен или IP сервера")
+        if not isinstance(enabled, bool):
+            raise ApiError(400, "invalid_enabled", "enabled: true или false")
+        self.dispatch("net-select", user, host, "1" if enabled else "0")
+        return network_payload(user)
+
+    def h_network_protocols(self, name):
+        user = need_username(name)
+        host = self.body.get("host")
+        protocols = self.body.get("protocols")
+        if not isinstance(host, str) or not RE_SERVER_HOST.fullmatch(host):
+            raise ApiError(400, "invalid_host", "host: домен или IP сервера")
+        if not isinstance(protocols, list) or len(protocols) > 16:
+            raise ApiError(400, "invalid_protocols", "protocols: список ключей")
+        clean = []
+        for p in protocols:
+            if not isinstance(p, str) or p not in NET_PROTO_ORDER:
+                raise ApiError(400, "invalid_protocols", "неизвестный протокол")
+            if p not in clean:
+                clean.append(p)
+        self.dispatch("net-protocols", user, host, ",".join(clean))
+        return network_payload(user)
+
+    def h_network_proxy(self, name):
+        user = need_username(name)
+        b = self.body
+        host = b.get("host")
+        mode = b.get("mode", "via")
+        ptype = b.get("type", "socks5")
+        phost = b.get("proxy_host")
+        pport = b.get("proxy_port")
+        login = b.get("login", "")
+        password = b.get("password")
+        enabled = b.get("enabled", True)
+        if not isinstance(host, str) or not RE_SERVER_HOST.fullmatch(host):
+            raise ApiError(400, "invalid_host", "host: домен или IP сервера")
+        if mode not in ("via", "direct"):
+            raise ApiError(400, "invalid_mode", "mode: via или direct")
+        if ptype not in ("socks5", "http"):
+            raise ApiError(400, "invalid_type", "type: socks5 или http")
+        if not isinstance(phost, str) or not RE_SERVER_HOST.fullmatch(phost):
+            raise ApiError(400, "invalid_proxy_host", "proxy_host: домен или IP прокси")
+        if not (is_int(pport) and 1 <= pport <= 65535):
+            raise ApiError(400, "invalid_proxy_port", "proxy_port: 1..65535")
+        if not isinstance(login, str) or len(login) > 128 or "|" in login or "\n" in login:
+            raise ApiError(400, "invalid_login", "логин: до 128 символов, без |")
+        if password is not None and (not isinstance(password, str) or len(password) > 128
+                                     or "|" in password or "\n" in password):
+            raise ApiError(400, "invalid_password", "пароль: до 128 символов, без |")
+        if not isinstance(enabled, bool):
+            raise ApiError(400, "invalid_enabled", "enabled: true или false")
+        # Пароль — в окружении, не в argv: dispatch.sh читает HY2M_PROXY_PASS.
+        res, err = run_dispatch(
+            "net-proxy", user, host, mode, ptype, phost, str(pport), login,
+            "1" if enabled else "0",
+            extra_env={"HY2M_PROXY_PASS": password if password is not None else ""},
+        )
+        if err:
+            raise ApiError(*err)
+        # Пустой пароль при первом создании — прокси без авторизации; при
+        # редактировании пусто значит «оставить прежний» (net_proxy_set).
+        return network_payload(user)
+
+    def h_network_proxy_del(self, name, host):
+        user = need_username(name)
+        if not RE_SERVER_HOST.fullmatch(host or ""):
+            raise ApiError(400, "invalid_host", "host: домен или IP сервера")
+        self.dispatch("net-proxy-del", user, host)
+        return network_payload(user)
+
+    def h_server_slots(self, name):
+        user = need_username(name)
+        slots = self.body.get("slots")
+        if not (is_int(slots) and 1 <= slots <= 100):
+            raise ApiError(400, "invalid_slots", "slots: целое 1..100")
+        self.dispatch("set-server-slots", user, str(slots))
+        return network_payload(user)
 
     def h_devices(self, name):
         payload = devices_payload(need_username(name))

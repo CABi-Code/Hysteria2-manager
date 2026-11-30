@@ -119,6 +119,16 @@ build_user_link() {
         "$user" "$pass" "$ip" "$port" "$obfs" "$sni" "$insec" "$tag"
 }
 
+# Сетевой фильтр с безопасным фолбэком: старые тесты и частичные наборы
+# модулей не грузят lib/netprofile.sh — без него подписка собирается как раньше.
+sub_network_filter() {   # user
+    if declare -F net_filter_links >/dev/null 2>&1; then
+        net_filter_links "$1"
+    else
+        awk -F'\t' 'NF>=2{print $2}'
+    fi
+}
+
 # Плоский список ВСЕХ прямых ссылок юзера: локальный hysteria2:// + локальные
 # доп. протоколы (VLESS/SS2022/TUIC/Trojan) + ключи всех остальных нод кластера
 # из кэшированных манифестов пиров. По одной ссылке на строку, дедуп по host:port
@@ -134,15 +144,27 @@ build_user_all_links() {
     [ "$cst" = "deleted" ] || [ "$cst" = "disabled" ] && return 0
     lp=$(get_user_password "$user")
     ip=$(link_host); port=$(get_port); obfs=$(get_obfs_pass); sni=$(get_sni)
+    local self
+    self=$(node_host)
     {
-        [ -n "$lp" ] && { build_user_link "$user" "$lp" "$ip" "$port" "$obfs" "$sni" "$(render_tag "$user")"; echo; }
+        [ -n "$lp" ] && { build_user_link "$user" "$lp" "$ip" "$port" "$obfs" "$sni" "$(render_tag "$user")" | awk -v h="$self" '{print h"\t"$0}'; }
         # Локальные ссылки доп. протоколов этого юзера.
         [ -n "$lp" ] && declare -F proto_user_uris >/dev/null 2>&1 && \
-            proto_user_uris "$user" "$lp" "$ip" "$(render_tag "$user")"
-        # Ключи остальных нод кластера из манифестов пиров (все их протоколы).
-        [ -d "$PEERS_DIR" ] && cat "$PEERS_DIR"/*.manifest 2>/dev/null \
-            | awk -F'\t' -v u="$user" '($1 "")==(u ""){print $2}'
-    } | grep -v '^$' | awk -v sd="$(_sub_desc_flag)" '
+            proto_user_uris "$user" "$lp" "$ip" "$(render_tag "$user")" \
+            | awk -v h="$self" '{print h"\t"$0}'
+        # Ключи остальных нод кластера из манифестов пиров. Провенанс — имя
+        # файла манифеста: это и есть хост ноды, к которой относится ключ.
+        if [ -d "$PEERS_DIR" ]; then
+            local _mf _ph
+            for _mf in "$PEERS_DIR"/*.manifest; do
+                [ -f "$_mf" ] || continue
+                _ph=$(basename "$_mf" .manifest)
+                awk -F'\t' -v u="$user" -v h="$_ph" '($1 "")==(u ""){print h"\t"$2}' "$_mf"
+            done
+        fi
+        # Прямые ключи «своего прокси» (mode=direct).
+        declare -F net_proxy_direct_keys >/dev/null 2>&1 && net_proxy_direct_keys "$user"
+    } | awk -F'\t' 'NF>=2 && $2!=""' | sub_network_filter "$user" | grep -v '^$' | awk -v sd="$(_sub_desc_flag)" '
         {
           # Хвост Happ (?serverDescription=) Hiddify показывает как имя сервера.
           # Вырезаем его из ЛЮБОЙ ссылки — и своей, и чужой из манифеста.
@@ -489,8 +511,9 @@ regen_user_subscription() {   # user [ip port obfs sni]
     local user="$1"
     local ip="${2:-$(link_host)}" port="${3:-$(get_port)}"
     local obfs="${4:-$(get_obfs_pass)}" sni="${5:-$(get_sni)}"
-    local lp content tok toks cst primary locals tokpass tokcontent
+    local lp content tok toks cst primary locals tokpass tokcontent self _mf _ph
     [ -n "$user" ] || return 0
+    self=$(node_host)
     # Точка правды: для удалённого/отключённого по кластеру отдаём ПУСТУЮ
     # подписку (клиент остаётся без серверов), даже если он ещё «висит» в кэше
     # манифеста пира. Так отключение/удаление действует сразу, не дожидаясь
@@ -504,13 +527,20 @@ regen_user_subscription() {   # user [ip port obfs sni]
         lp=$(get_user_password "$user")
         content=$(
             {
-                [ -n "$lp" ] && { build_user_link "$user" "$lp" "$ip" "$port" "$obfs" "$sni" "$(render_tag "$user")"; echo; }
+                [ -n "$lp" ] && { build_user_link "$user" "$lp" "$ip" "$port" "$obfs" "$sni" "$(render_tag "$user")" | awk -v h="$self" '{print h"\t"$0}'; }
                 # Локальные ссылки доп. протоколов этого юзера (VLESS/SS2022/TUIC).
                 [ -n "$lp" ] && declare -F proto_user_uris >/dev/null 2>&1 && \
-                    proto_user_uris "$user" "$lp" "$ip" "$(render_tag "$user")"
-                [ -d "$PEERS_DIR" ] && cat "$PEERS_DIR"/*.manifest 2>/dev/null \
-                    | awk -F'\t' -v u="$user" '($1 "")==(u ""){print $2}'
-            } | sub_filter_protocols "$user" | grep -v '^$' | awk -v sd="$(_sub_desc_flag)" '
+                    proto_user_uris "$user" "$lp" "$ip" "$(render_tag "$user")" \
+                    | awk -v h="$self" '{print h"\t"$0}'
+                if [ -d "$PEERS_DIR" ]; then
+                    [ -d "$PEERS_DIR" ] && for _mf in "$PEERS_DIR"/*.manifest; do
+                        [ -f "$_mf" ] || continue
+                        _ph=$(basename "$_mf" .manifest)
+                        awk -F'\t' -v u="$user" -v h="$_ph" '($1 "")==(u ""){print h"\t"$2}' "$_mf"
+                    done
+                fi
+                declare -F net_proxy_direct_keys >/dev/null 2>&1 && net_proxy_direct_keys "$user"
+            } | awk -F'\t' 'NF>=2 && $2!=""' | sub_network_filter "$user" | sub_filter_protocols "$user" | grep -v '^$' | awk -v sd="$(_sub_desc_flag)" '
                 {
                   # Хвост Happ (?serverDescription=) Hiddify показывает как имя
                   # сервера. Вырезаем из ЛЮБОЙ ссылки: и своей, и пришедшей из
@@ -600,8 +630,12 @@ _subs_inputs_changed() {
     sig=$( { node_online_count
              cat "$USERS_DB" "$DISABLED_FILE" "$NODE_CONF" "${PROTO_CONF:-/dev/null}" \
                  "$SUBTOKENS_DB" "$CLUSTER_STATE_FILE" "$DEMOS_DB" \
-                 "$USERLIMITS_FILE" 2>/dev/null
+                 "$USERLIMITS_FILE" "$NETACCESS_FILE" "$NETPROFILE_FILE" \
+                 "$NETSLOTS_FILE" "$NETPROXY_FILE" "$SERVER_ACCESS_FILE" 2>/dev/null
              cat "$PEERS_DIR"/*.manifest "$PEERS_DIR"/*.subtokens 2>/dev/null
+             cat "$PEERS_DIR"/*.netaccess "$PEERS_DIR"/*.netprofile \
+                 "$PEERS_DIR"/*.netslots "$PEERS_DIR"/*.netproxy \
+                 "$PEERS_DIR"/*.serveraccess 2>/dev/null
            } | md5sum 2>/dev/null | cut -d' ' -f1 )
     [ -n "$sig" ] || return 0                  # не смогли посчитать — не рискуем
     [ -f "$SUBS_SIG_FILE" ] && IFS= read -r prev < "$SUBS_SIG_FILE"

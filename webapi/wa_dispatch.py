@@ -27,9 +27,15 @@ from wa_payload import *  # noqa: F403
 
 # ---------- dispatch (мутации и сборка ссылок через lib/*.sh) ----------
 
-def run_dispatch(verb, *args):
-    """Возвращает (dict из key=value строк, None) либо (None, (http_код, api_код, сообщение))."""
+def run_dispatch(verb, *args, extra_env=None):
+    """Возвращает (dict из key=value строк, None) либо (None, (http_код, api_код, сообщение)).
+
+    extra_env — секреты, которые нельзя класть в argv (`ps` видит его всем,
+    P-196). Пароль прокси едет именно так.
+    """
     env = dict(os.environ, HY2M_DATA_DIR=DATA_DIR, HY2M_CONFIG=CONFIG_YAML)
+    if extra_env:
+        env.update({k: str(v) for k, v in extra_env.items() if v is not None})
     try:
         proc = subprocess.run([DISPATCH, verb, *args], capture_output=True,
                               text=True, timeout=60, env=env)
@@ -251,6 +257,9 @@ PROTO_NAMES = {
     "ss": "Shadowsocks 2022",
     "tuic": "TUIC v5",
     "trojan": "Trojan",
+    "socks": "SOCKS5",
+    "socks5": "SOCKS5",
+    "http": "HTTP-прокси",
 }
 
 
@@ -296,6 +305,108 @@ def parse_direct_link(uri):
         "label": label,
         "description": description,
     }
+
+
+NET_PROTO_ORDER = ["hy2", "vless", "vlessx", "ss", "trojan", "tuic"]
+NET_PROTO_LABELS = {
+    "hy2": "Hysteria2",
+    "vless": "VLESS",
+    "vlessx": "VLESS-XHTTP",
+    "ss": "Shadowsocks 2022",
+    "trojan": "Trojan",
+    "tuic": "TUIC v5",
+    "proxy": "Свой прокси",
+}
+
+
+def _csv_set(value):
+    """«a,b» → множество; «*» → None (значит «все»)."""
+    value = (value or "").strip()
+    if value == "*":
+        return None
+    return {x for x in value.split(",") if x}
+
+
+def network_payload(user):
+    """Сетевой профиль: что доступно, что выбрано, слоты и свои прокси.
+
+    Логика доступности/слотов — в lib/netprofile.sh (net_state_lines), здесь
+    только разбор строк. Одна точка правды: кабинет не пересчитывает правила
+    сам, иначе экран и подписка разъедутся.
+    """
+    active, disabled = user_exists(user)
+    if not active and not disabled:
+        return None
+    rows, err = run_dispatch_lines("network-state", user)
+    if err is not None:
+        return None
+
+    slots = {"used": 0, "total": 0, "default": 0, "extra": 0,
+             "free": 0, "can_add": False}
+    servers = []
+    proxies = {}
+    for row in rows or []:
+        parts = row.split("|")
+        if not parts:
+            continue
+        if parts[0] == "slots" and len(parts) >= 5:
+            used, total, default, extra = (int(x) if x.isdigit() else 0 for x in parts[1:5])
+            slots = {"used": used, "total": total, "default": default,
+                     "extra": extra, "free": max(0, total - used),
+                     "can_add": used < total}
+        elif parts[0] == "server" and len(parts) >= 10:
+            available = parts[4] == "1"
+            selected = parts[5] == "1"
+            prov = _csv_set(parts[8])
+            psel = _csv_set(parts[9])
+            protocols = []
+            for key in NET_PROTO_ORDER:
+                on_server = prov is None or key in prov
+                if not on_server:
+                    continue
+                protocols.append({
+                    "key": key,
+                    "name": NET_PROTO_LABELS.get(key, key),
+                    "available": True,
+                    "selected": selected and (psel is None or key in psel),
+                })
+            servers.append({
+                "host": parts[1],
+                "name": parts[2] or parts[1],
+                "policy": parts[3],
+                "available": available,
+                "selected": selected,
+                "granted": parts[6] == "1",
+                "reason": parts[7] or None,
+                "protocols": protocols,
+                "proxy": None,
+            })
+        elif parts[0] == "proxy" and len(parts) >= 9:
+            srv = parts[1]
+            proxies[srv] = {
+                "enabled": parts[2] == "1",
+                "mode": parts[3],
+                "type": parts[4],
+                "host": parts[5],
+                "port": int(parts[6]) if parts[6].isdigit() else None,
+                "login": parts[7],
+                "has_password": parts[8] == "1",
+            }
+
+    for srv in servers:
+        proxy = proxies.get(srv["host"])
+        # Строка-могильщик (удалённый прокси) приезжает с пустым host: это не
+        # прокси, а надгробие для LWW — кабинету показывать нечего.
+        if proxy and not proxy.get("host"):
+            proxy = None
+        srv["proxy"] = proxy
+
+    expiry = user_expiry(user)
+    return {"username": user, "slots": slots, "servers": servers,
+            "protocol_names": dict(NET_PROTO_LABELS),
+            "expiry": expiry,
+            "days_left": days_left(expiry),
+            "unlimited": expiry is None}
 
 
 def devices_payload(user):

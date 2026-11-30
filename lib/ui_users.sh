@@ -348,6 +348,12 @@ user_action_menu() {
                 pause
                 need_clear=1
                 ;;
+            17)
+                if declare -F net_profile_menu >/dev/null 2>&1; then
+                    net_profile_menu "$user"
+                fi
+                need_clear=1
+                ;;
             16)
                 if ! declare -F free_enabled >/dev/null 2>&1 || ! free_enabled; then
                     echo "  ⚪ Бесплатный тариф не настроен (тариф с free=1)."
@@ -549,6 +555,9 @@ _render_user_action() {
         else
             echo " 16. 🚫 Отключить бесплатный тариф"
         fi
+    fi
+    if declare -F net_profile_menu >/dev/null 2>&1; then
+        echo " 17. 🌐 Сетевой профиль (серверы, протоколы, свой прокси)"
     fi
     echo "  0. ↩  Назад"
     echo ""

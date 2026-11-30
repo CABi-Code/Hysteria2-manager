@@ -826,7 +826,7 @@ cluster_join() {   # token
 }
 
 # Метки разделов данных для подробного лога синхронизации. Порядок = порядок опроса.
-CLUSTER_SYNC_SECTIONS="manifest subtokens roster state erase pwreset ipforget nodeinfo freeplan freeplanoff ips expiry settings userlimits subips abuse tgbind version protocols updatereq demos netday health"
+CLUSTER_SYNC_SECTIONS="manifest subtokens roster state erase pwreset ipforget nodeinfo freeplan freeplanoff ips expiry settings userlimits serveraccess netaccess netprofile netslots netproxy subips abuse tgbind version protocols updatereq demos netday health"
 _section_label() {
     case "$1" in
         manifest)   echo "ключи" ;;
@@ -840,6 +840,11 @@ _section_label() {
         netday)     echo "сеть за сутки" ;;
         freeplan)   echo "бесплатный тариф (квоты)" ;;
         freeplanoff) echo "бесплатный тариф (выключен)" ;;
+        serveraccess) echo "доступность серверов" ;;
+        netaccess)  echo "сетевой профиль (разрешения)" ;;
+        netprofile) echo "сетевой профиль (выбор)" ;;
+        netslots)   echo "слоты серверов" ;;
+        netproxy)   echo "свои прокси пользователей" ;;
         ips)        echo "IP-адреса" ;;
         expiry)     echo "сроки действия" ;;
         settings)   echo "настройки/лимиты" ;;
@@ -862,6 +867,7 @@ _section_label() {
 # Возвращает 0, если все пиры на связи (или их нет), иначе 1.
 cluster_sync() {
     local V=""; [ "$1" = "verbose" ] && V=1
+    CLUSTER_NET_CHANGED=0
     _vp() { [ -n "$V" ] && printf '%s\n' "$*"; }
     sub_enabled || { _vp "  ⚪ Подписка/кластер не настроены — синхронизировать нечего."; return 0; }
     if cluster_is_revoked; then
@@ -900,6 +906,11 @@ cluster_sync() {
     publish_cluster_tgbind
     publish_cluster_version
     publish_cluster_protocols
+    publish_cluster_serveraccess
+    publish_cluster_netaccess
+    publish_cluster_netprofile
+    publish_cluster_netslots
+    publish_cluster_netproxy
     publish_cluster_updatereq
     publish_cluster_removed
 
@@ -991,6 +1002,11 @@ cluster_sync() {
     cluster_apply_expiry     # подтянуть единый срок действия по кластеру
     cluster_apply_settings   # подтянуть общее оформление подписки
     cluster_apply_userlimits # подтянуть персональные лимиты устройств
+    cluster_apply_netaccess  # разрешения админа по серверам/протоколам
+    cluster_apply_netprofile # выбор клиента
+    cluster_apply_netslots   # число слотов серверов
+    cluster_apply_netproxy   # свои прокси пользователей
+    net_enforce_all_slots    # уложить выбор в доступные слоты
     abuse_apply              # подтянуть состояние анти-абуза (балл/окно авто-HC)
     cluster_apply_tgbind     # слить привязки Telegram↔пользователь (LWW по tg_id)
     regen_subscriptions
@@ -1679,6 +1695,110 @@ publish_cluster_userlimits() {
     secure_web_files
 }
 
+# ---- Сетевой профиль: публикация и слияние ----
+# Политика сервера — факт о САМОЙ ноде (как nodeinfo), поэтому не сливается.
+publish_cluster_serveraccess() {
+    sub_enabled || return 0
+    mkdir -p "$WEBROOT/cluster"
+    local p ts
+    p=$(cut -d'|' -f1 "$SERVER_ACCESS_FILE" 2>/dev/null)
+    case "$p" in all|limited|none) ;; *) p=all ;; esac
+    ts=$(cut -d'|' -f2 "$SERVER_ACCESS_FILE" 2>/dev/null)
+    [[ "$ts" =~ ^[0-9]+$ ]] || ts=$(date +%s)
+    printf '%s|%s|%s\n' "$(node_host)" "$p" "$ts" > "$WEBROOT/cluster/serveraccess.tmp.$BASHPID"
+    mv "$WEBROOT/cluster/serveraccess.tmp.$BASHPID" "$WEBROOT/cluster/serveraccess"
+    chmod 640 "$WEBROOT/cluster/serveraccess" 2>/dev/null || true
+    secure_web_files
+}
+
+_cluster_publish_netfile() {   # локальный файл -> раздел
+    local src="$1" sec="$2"
+    sub_enabled || return 0
+    mkdir -p "$WEBROOT/cluster"; touch "$src"
+    cp -f "$src" "$WEBROOT/cluster/$sec" 2>/dev/null || : > "$WEBROOT/cluster/$sec"
+    chmod 640 "$WEBROOT/cluster/$sec" 2>/dev/null || true
+    secure_web_files
+}
+publish_cluster_netaccess()  { _cluster_publish_netfile "$NETACCESS_FILE" netaccess; }
+publish_cluster_netprofile() { _cluster_publish_netfile "$NETPROFILE_FILE" netprofile; }
+publish_cluster_netslots()   { _cluster_publish_netfile "$NETSLOTS_FILE" netslots; }
+publish_cluster_netproxy()   { _cluster_publish_netfile "$NETPROXY_FILE" netproxy; }
+
+# LWW по пользователю+серверу. Возвращает 0, если что-то изменилось.
+_cluster_apply_netrows() {   # файл раздел awk-скрипт -> 0/1
+    local file="$1" sec="$2" script="$3" merged old
+    old=$(cat "$file" 2>/dev/null | md5sum | cut -d' ' -f1)
+    merged=$(
+        { [ -f "$WEBROOT/cluster/$sec" ] && cat "$WEBROOT/cluster/$sec"
+          [ -d "$PEERS_DIR" ] && cat "$PEERS_DIR"/*."$sec" 2>/dev/null; } \
+        | awk -F'|' "$script"
+    )
+    [ -n "$merged" ] || merged=""
+    printf '%s\n' "$merged" | grep -v '^$' > "${file}.tmp.$BASHPID" 2>/dev/null || : > "${file}.tmp.$BASHPID"
+    mv "${file}.tmp.$BASHPID" "$file"
+    chmod 600 "$file" 2>/dev/null
+    [ "$(md5sum < "$file" | cut -d' ' -f1)" != "$old" ]
+}
+
+CLUSTER_NET_CHANGED=0
+cluster_apply_netaccess() {
+    sub_enabled || return 0
+    if _cluster_apply_netrows "$NETACCESS_FILE" netaccess '
+        NF>=5 && $1 ~ /^[A-Za-z0-9_-]+$/ && $2 ~ /^[A-Za-z0-9._-]+$/ \
+        && ($3=="allow"||$3=="block"||$3=="grant") && $5 ~ /^[0-9]+$/ {
+            k=$1"|"$2
+            if (($5+0) > (ts[k]+0)) { ts[k]=$5+0; row[k]=$1"|"$2"|"$3"|"$4"|"$5 }
+        }
+        END { for (k in row) print row[k] }'
+    then CLUSTER_NET_CHANGED=1; fi
+}
+
+cluster_apply_netprofile() {
+    sub_enabled || return 0
+    if _cluster_apply_netrows "$NETPROFILE_FILE" netprofile '
+        NF>=5 && $1 ~ /^[A-Za-z0-9_-]+$/ && $2 ~ /^[A-Za-z0-9._-]+$/ \
+        && ($3=="0"||$3=="1") && $5 ~ /^[0-9]+$/ {
+            k=$1"|"$2
+            if (($5+0) > (ts[k]+0)) { ts[k]=$5+0; row[k]=$1"|"$2"|"$3"|"$4"|"$5 }
+        }
+        END { for (k in row) print row[k] }'
+    then CLUSTER_NET_CHANGED=1; fi
+}
+
+cluster_apply_netslots() {
+    sub_enabled || return 0
+    if _cluster_apply_netrows "$NETSLOTS_FILE" netslots '
+        NF>=3 && $1 ~ /^[A-Za-z0-9_-]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {
+            if (($3+0) > (ts[$1]+0)) { ts[$1]=$3+0; row[$1]=$1"|"$2"|"$3 }
+        }
+        END { for (u in row) print row[u] }'
+    then CLUSTER_NET_CHANGED=1; fi
+}
+
+cluster_apply_netproxy() {
+    sub_enabled || return 0
+    if _cluster_apply_netrows "$NETPROXY_FILE" netproxy '
+        NF>=10 && $1 ~ /^[A-Za-z0-9_-]+$/ && $2 ~ /^[A-Za-z0-9._-]+$/ \
+        && ($3=="via"||$3=="direct") && ($4=="socks5"||$4=="http") \
+        && ($9=="0"||$9=="1") && $10 ~ /^[0-9]+$/ {
+            k=$1"|"$2
+            if (($10+0) > (ts[k]+0)) { ts[k]=$10+0; row[k]=$0 }
+        }
+        END { for (k in row) print row[k] }'
+    then CLUSTER_NET_CHANGED=1; fi
+}
+
+# После смены числа слотов или политики сервера профиль может оказаться сверх
+# лимита. Гасим лишние limited-серверы явной записью (их видно в кабинете).
+net_enforce_all_slots() {
+    sub_enabled || return 0
+    local u
+    while IFS= read -r u; do
+        [ -n "$u" ] || continue
+        net_enforce_slots "$u"
+    done < <(cluster_users_all)
+}
+
 # Применяет лимиты с других нод: для каждого юзера берём запись с наибольшим ts;
 # если новее локальной — применяем у себя (с тем же ts, чтобы не зациклить).
 # Изменение лимита на любой ноде влияет на всю подписку (последнее выигрывает).
@@ -1787,6 +1907,7 @@ cluster_rates_sync() {
 # лимит. Лёгкая — гоняется по cron чаще (раз в минуту), чем полная cluster_sync.
 cluster_online_sync() {
     sub_enabled || return 0
+    CLUSTER_NET_CHANGED=0
     mkdir -p "$PEERS_DIR"
     collect_activity        # свежий active/active_since (трафик за последнюю минуту)
     publish_stats
@@ -1814,7 +1935,7 @@ cluster_online_sync() {
         # Одним заходом (peer_pull): статистика — недоступен значит ноль, на
         # старом не залипаем; лимиты, анти-абуз и демо пустой ответ НЕ затирает
         # (устаревшая шкала лучше пропавшей); манифест — только ради {online}.
-        peer_pull "$host" "$name" "stats userlimits abuse demos health removed${need_online:+ manifest}" 8 stats &
+        peer_pull "$host" "$name" "stats userlimits netaccess netprofile netslots netproxy serveraccess abuse demos health removed${need_online:+ manifest}" 8 stats &
     done < <(cluster_peers)
     wait
 
@@ -1825,6 +1946,16 @@ cluster_online_sync() {
 
     cluster_scrub_erased       # стёртых — вон из зеркал, пока их не слили ниже
     cluster_apply_userlimits   # применить лимиты, пришедшие с пиров
+    cluster_apply_netaccess
+    cluster_apply_netprofile
+    cluster_apply_netslots
+    cluster_apply_netproxy
+    net_enforce_all_slots
+    if [ "${CLUSTER_NET_CHANGED:-0}" = 1 ]; then
+        CLUSTER_NET_CHANGED=0
+        publish_manifest
+        regen_subscriptions
+    fi
     abuse_apply                # слить состояние анти-абуза с пирами (окно авто-HC)
     enforce_device_limits      # внутри: refresh_online + traffic-based жёсткая проверка
     abuse_observe              # наблюдение минуты: одновременная активность по нодам

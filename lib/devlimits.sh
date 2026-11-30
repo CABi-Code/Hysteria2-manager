@@ -212,6 +212,31 @@ enforce_device_limits() {
         # node_yields: при превышении ПО КЛАСТЕРУ кикает одна нода, а не все
         # сразу — иначе юзера рвало на каждой, а суммарно не убывало ничего.
         if user_over_limit "$user" "$total" "$localn" && node_yields "$user" "$localn"; then
+            # Активные адреса, а не все висящие сессии: телефон после смены
+            # сети держит старый сокет ещё минуты, и раньше это считалось
+            # вторым устройством. Кик — только когда реально ГОНЯТ ТРАФИК
+            # больше адресов, чем оплачено (P-198).
+            pc=$(pool_cap "$user"); nc=$(node_cap "$user")
+            local_over=0
+            { [ "${nc:-0}" -gt 0 ] 2>/dev/null && [ "${localn:-0}" -gt "$nc" ] 2>/dev/null; } && local_over=1
+            if [ "${pc:-0}" -gt 0 ] 2>/dev/null && [ "$local_over" = 0 ]; then
+                # Кик по кластерному превышению — только если реально гонят
+                # трафик больше адресов, чем оплачено. Висящая сессия со
+                # старого адреса (роуминг, пинг) — не второе устройство.
+                active=$(cluster_active_address_count "$user")
+                [ "${active:-0}" -le "$pc" ] 2>/dev/null && continue
+            fi
+            # Кулдаун: только что кикнули — не повторяем каждую минуту. Своё
+            # превышение на ноде (local_over) режем сразу: это не «моргание»
+            # между нодами, а лишние адреса прямо здесь.
+            if [ "$local_over" = 0 ]; then
+                now=$(date +%s)
+                last=$(awk -F'|' -v u="$user" '($1 "")==(u ""){print $2; exit}' "$DEVICE_KICK_FILE" 2>/dev/null)
+                [[ "$last" =~ ^[0-9]+$ ]] || last=0
+                [ $(( now - last )) -lt "$DEVICE_KICK_COOLDOWN_SEC" ] 2>/dev/null && continue
+                sed -i "/^${user}|/d" "$DEVICE_KICK_FILE" 2>/dev/null
+                printf '%s|%s\n' "$user" "$now" >> "$DEVICE_KICK_FILE" 2>/dev/null
+            fi
             hy_kick_user "$user" &>/dev/null
             # Доп. протоколы рвутся своими способами: без этого лимит держался
             # только на Hysteria, а протокол выбирает клиент (P-16).

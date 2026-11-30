@@ -61,6 +61,12 @@ KNOWN = {
     "proxies.conf": ("Внешние прокси (адрес, логин и пароль)", True),
     "proxy_route": ("Включён ли выход через внешние прокси", True),
     "userlimits.dat": ("Лимиты: устройства, скорость, жёсткая проверка", True),
+    "netslots.dat": ("Сколько серверов доступно в сетевом профиле", True),
+    "netaccess.dat": ("Что админ разрешил в сетевом профиле", True),
+    "netprofile.dat": ("Какие серверы и протоколы человек выбрал сам", True),
+    "netproxy.dat": ("Свои прокси человека (адрес, логин и пароль)", True),
+    "server_access.dat": ("Доступность этого сервера в профилях", True),
+    "device_kick.dat": ("Когда последний раз срабатывал лимит устройств", True),
     "userlimits_ts.dat": ("Когда лимиты меняли", True),
     "userlimits.dat.bak.1784284151": ("Резервная копия файла лимитов", True),
     "userlimits.dat.bak2.1784284830": ("Резервная копия файла лимитов", True),
@@ -278,6 +284,8 @@ def footprint(user):
                        ("traffic_prev.dat", None), ("abuse.dat", "балл подозрения на общий доступ"),
                        ("abuse_obs.dat", None), ("freeplan.dat", "состояние бесплатного тарифа"),
                        ("userlimits.dat", "лимиты"), ("userlimits_ts.dat", None),
+                       ("netslots.dat", "слоты серверов"), ("netprofile.dat", "сетевой профиль"),
+                       ("netaccess.dat", "разрешения профиля"), ("netproxy.dat", "свой прокси"),
                        ("authlimits.dat", None), ("cluster_users", None),
                        ("notify_state.dat", "когда напоминали о сроке")):
         add(name, _row_field(data_path(name), user, 0) is not None, note)

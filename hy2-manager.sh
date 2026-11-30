@@ -34,7 +34,7 @@ mkdir -p "$LOG_DIR" 2>/dev/null || true
 # stdout (хелперы ask/pause в lib/config.sh), а stderr тихо уходит в лог.
 
 # === ЗАГРУЗКА МОДУЛЕЙ ===
-_required_libs=(config deps api traffic ip_tracking online expiry limits users cron migration node sub_links caddy diagnose devlimits publish rublock proxies protocols antiabuse perf cluster update tgbot tariffs yoomoney tgbot_client tgbot_admin tgbot_daemon tgbot_menu notify webapi freeplan demo report ruprobe health ui ui_users ui_devices ui_perf ui_protocols ui_settings ui_subscription)
+_required_libs=(config deps api traffic ip_tracking online expiry limits users cron migration node sub_links netprofile caddy diagnose devlimits publish rublock proxies protocols antiabuse perf cluster update tgbot tariffs yoomoney tgbot_client tgbot_admin tgbot_daemon tgbot_menu notify webapi freeplan demo report ruprobe health ui ui_users ui_devices ui_perf ui_protocols ui_network ui_settings ui_subscription)
 for _lib in "${_required_libs[@]}"; do
     _libpath="$SCRIPT_DIR/lib/${_lib}.sh"
     if [ ! -f "$_libpath" ]; then
@@ -188,6 +188,10 @@ if [ "$1" = "--online-sync" ]; then
     cron_lock online-sync
     # Частый обмен онлайном + применение лимита устройств по кластеру (cron, 1 мин).
     setup_stats_api
+    # Скрипт auth обновляется при старте меню и --check-expiry; после апгрейда
+    # нода может сутками не открывать меню, а новые проверки профиля должны
+    # заработать сразу. Переписываем только если в нём ещё нет новых правил.
+    grep -q 'profile_allows' "$AUTH_SCRIPT" 2>/dev/null || migrate_to_command_auth
     migrate_device_limit    # на случай, если меню ещё не открывали после апгрейда
     migrate_caddy_api_prefix # /api/* без снятия префикса — Web API был мёртв снаружи
     migrate_caddy_bind_loopback # bind без 127.0.0.1 — dest REALITY был мёртв изнутри (P-136)

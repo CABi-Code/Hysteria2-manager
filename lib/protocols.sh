@@ -495,9 +495,10 @@ _proto_skip_tuic_user() { declare -F demo_is >/dev/null 2>&1 && demo_is "$1"; }
 # отвергнет клиента, поэтому flow приходит аргументом: "xtls-rprx-vision" для
 # TCP-инбаунда и "" для XHTTP. flow ДОЛЖЕН совпадать в инбаунде и в share-ссылке.
 _proto_xray_vless_clients() {   # [flow]
-    local flow="${1-xtls-rprx-vision}" u p first=1
+    local flow="${1-xtls-rprx-vision}" proto="${2:-vless}" u p first=1
     while IFS=: read -r u p; do
         [ -n "$u" ] || continue
+        declare -F net_local_proto_ok >/dev/null 2>&1 && ! net_local_proto_ok "$u" "$proto" && continue
         [ "$first" = 1 ] || printf ','
         printf '{"id":"%s","email":"%s","flow":"%s"}' "$(proto_uuid "$u" "$p")" "$u" "$flow"
         first=0
@@ -508,6 +509,7 @@ _proto_xray_ss_clients() {
     local u p first=1
     while IFS=: read -r u p; do
         [ -n "$u" ] || continue
+        declare -F net_local_proto_ok >/dev/null 2>&1 && ! net_local_proto_ok "$u" ss && continue
         [ "$first" = 1 ] || printf ','
         printf '{"password":"%s","email":"%s"}' "$(proto_upsk "$u" "$p")" "$u"
         first=0
@@ -519,6 +521,7 @@ _proto_xray_trojan_clients() {
     local u p first=1
     while IFS=: read -r u p; do
         [ -n "$u" ] || continue
+        declare -F net_local_proto_ok >/dev/null 2>&1 && ! net_local_proto_ok "$u" trojan && continue
         [ "$first" = 1 ] || printf ','
         printf '{"password":"%s","email":"%s"}' "$(proto_uuid "$u" "$p")" "$u"
         first=0
@@ -530,6 +533,7 @@ _proto_singbox_tuic_users() {
     while IFS=: read -r u p; do
         [ -n "$u" ] || continue
         _proto_skip_tuic_user "$u" && continue
+        declare -F net_local_proto_ok >/dev/null 2>&1 && ! net_local_proto_ok "$u" tuic && continue
         [ "$first" = 1 ] || printf ','
         printf '{"name":"%s","uuid":"%s","password":"%s"}' "$u" "$(proto_uuid "$u" "$p")" "$p"
         first=0
@@ -562,7 +566,7 @@ proto_write_xray_config() {
         # режим выбирает клиент; в ссылку кладём stream-one (см. proto_build_vlessx).
         inbounds+="${comma}"
         inbounds+=$(printf '{"listen":"0.0.0.0","port":%s,"protocol":"vless","tag":"vless-xhttp-in","settings":{"clients":[%s],"decryption":"none"},"streamSettings":{"network":"xhttp","security":"reality","realitySettings":{"show":false,"dest":"%s","xver":0,"serverNames":["%s"],"privateKey":"%s","shortIds":["%s"]},"xhttpSettings":{"path":"%s","mode":"auto"},%s},"sniffing":{"enabled":true,"destOverride":["http","tls","quic"]}}' \
-            "$(proto_vlessx_port)" "$(_proto_xray_vless_clients '')" "$(proto_reality_dest)" \
+            "$(proto_vlessx_port)" "$(_proto_xray_vless_clients '' vlessx)" "$(proto_reality_dest)" \
             "$(proto_reality_sni)" "$(proto_reality_privkey)" "$(proto_reality_shortid)" \
             "$(proto_xhttp_path)" "$(_proto_sockopt)")
         comma=","
@@ -592,11 +596,18 @@ proto_write_xray_config() {
     # видно, что сервис не поднялся.
     # Внешние прокси (если заданы): outbounds + balancer + правило ПОСЛЕДНИМ,
     # чтобы служебный API и РФ-правила оставались выше и не уходили в прокси.
-    local pxo="" pxb="" pxr=""
+    local pxo="" pxb="" pxr="" uxo="" uxr=""
     if declare -F proxy_xray_outbounds >/dev/null 2>&1; then
         pxo=$(proxy_xray_outbounds)
         pxb=$(proxy_xray_balancer)
         pxr=$(proxy_xray_rule)
+    fi
+    # Свои прокси пользователей (mode=via): outbound и правило по email. Правило
+    # идёт после РФ-блокировки и до глобального прокси — иначе глобальное
+    # перехватило бы человека раньше, чем его личный маршрут.
+    if declare -F net_proxy_xray_outbounds >/dev/null 2>&1; then
+        uxo=$(net_proxy_xray_outbounds)
+        uxr=$(net_proxy_xray_rules)
     fi
     cat > "$XRAY_CONFIG" <<EOF
 {
@@ -612,8 +623,8 @@ proto_write_xray_config() {
     { "listen": "127.0.0.1", "port": ${XRAY_API_PORT}, "protocol": "dokodemo-door",
       "settings": { "address": "127.0.0.1" }, "tag": "api" }
   ],
-  "outbounds": [ { "protocol": "freedom", "tag": "direct" }$(rublock_xray_outbound)${pxo} ],
-  "routing": { $([ -n "$pxb" ] && printf '"balancers": [%s], ' "${pxb#,}")"rules": [ { "type": "field", "inboundTag": ["api"], "outboundTag": "api" }$(rublock_xray_rules)${pxr} ] }
+  "outbounds": [ { "protocol": "freedom", "tag": "direct" }$(rublock_xray_outbound)${pxo}${uxo} ],
+  "routing": { $([ -n "$pxb" ] && printf '"balancers": [%s], ' "${pxb#,}")"rules": [ { "type": "field", "inboundTag": ["api"], "outboundTag": "api" }$(rublock_xray_rules)${uxr}${pxr} ] }
 }
 EOF
     chmod 600 "$XRAY_CONFIG" 2>/dev/null

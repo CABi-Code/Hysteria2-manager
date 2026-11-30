@@ -302,3 +302,39 @@ curl -X POST -H "$H" -H 'Content-Type: application/json' \
      -d '{"prefer":"de.example.net/vless"}' "$BASE/v1/users/alice/prefer"
 # {"ok":true,"data":{"username":"alice","prefer":"de.example.net/vless"}}
 ```
+
+### Сетевой профиль — серверы, протоколы, слоты и свой прокси
+
+Что доступно человеку, решает менеджер; что из этого оставить — выбирает он.
+Полное устройство — [NETWORK-PROFILE.md](NETWORK-PROFILE.md).
+
+`GET /v1/users/{name}/network` (scope: read) отдаёт серверы, политику каждого,
+протоколы и слоты. `selected` — выбор человека, `available` — можно ли включить
+(сервер `none` без `grant` включить нельзя). `reason` — машинный код
+(`slot_limit`, `not_available`, `blocked`). Пароль прокси наружу **не** отдаётся,
+только `has_password`.
+
+```json
+{"ok":true,"data":{
+  "username":"alice",
+  "slots":{"used":2,"total":3,"default":3,"extra":0,"free":1,"can_add":true},
+  "servers":[{"host":"de.example.net","name":"Германия","policy":"limited",
+              "available":true,"selected":true,"granted":false,"reason":null,
+              "protocols":[{"key":"hy2","name":"Hysteria2",
+                            "available":true,"selected":true}],
+              "proxy":{"enabled":true,"mode":"via","type":"socks5",
+                       "host":"proxy.example.net","port":1080,
+                       "login":"u","has_password":true}}],
+  "expiry":"2026-12-27","days_left":27,"unlimited":false}}
+```
+
+| Метод | Тело | Что делает |
+|---|---|---|
+| `POST /v1/users/{name}/network/server` | `{host, enabled}` | включить/выключить сервер; при нехватке слота — `409 server_slot_limit` |
+| `POST /v1/users/{name}/network/protocols` | `{host, protocols:["hy2","vless"]}` | оставить только эти протоколы; пустой список = сервер выключен |
+| `POST /v1/users/{name}/network/proxy` | `{host, mode:"via\|direct", type:"socks5\|http", proxy_host, proxy_port, login?, password?, enabled}` | сохранить прокси; пустой `password` = не менять прежний |
+| `DELETE /v1/users/{name}/network/proxy/{host}` | — | удалить прокси (надгробие для кластера) |
+| `POST /v1/users/{name}/server-slots` | `{slots}` | поставить число слотов; цену считает надстройка, менеджер только применяет |
+
+Ошибки: `404 user_not_found`, `409 server_slot_limit` (мест нет),
+`409 private_proxy` (адрес ведёт во внутреннюю сеть), `400 invalid_*`.

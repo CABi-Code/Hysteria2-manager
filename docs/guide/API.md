@@ -123,6 +123,12 @@ Authorization: Bearer hyk_<40 символов>
 | `POST /v1/users/{name}/enable · /disable` | вкл/выкл (scope: users) | [API-USERS.md](API-USERS.md) |
 | `POST /v1/users/{name}/limits` | лимиты (scope: users) | [API-USERS.md](API-USERS.md) |
 | `POST /v1/users/{name}/prefer` | первый ключ подписки (scope: users) | [API-USERS.md](API-USERS.md) |
+| `GET /v1/users/{name}/network` | сетевой профиль: серверы, протоколы, слоты, прокси (scope: read) | [API-USERS.md](API-USERS.md) |
+| `POST /v1/users/{name}/network/server` | включить/выключить сервер (scope: users) | [API-USERS.md](API-USERS.md) |
+| `POST /v1/users/{name}/network/protocols` | протоколы сервера (scope: users) | [API-USERS.md](API-USERS.md) |
+| `POST /v1/users/{name}/network/proxy` | свой прокси (scope: users) | [API-USERS.md](API-USERS.md) |
+| `DELETE /v1/users/{name}/network/proxy/{host}` | удалить свой прокси (scope: users) | [API-USERS.md](API-USERS.md) |
+| `POST /v1/users/{name}/server-slots` | число слотов серверов (scope: users) | [API-USERS.md](API-USERS.md) |
 | `POST /v1/demo` | выдать демо-профиль (scope: users) | [API-OTHER.md](API-OTHER.md) |
 | `GET /v1/demo/{name}` | состояние демо (scope: read) | [API-OTHER.md](API-OTHER.md) |
 | `POST /v1/demo/{name}/promote` | демо становится платным профилем (scope: users) | [API-OTHER.md](API-OTHER.md) |
