@@ -140,9 +140,9 @@ profile_allows() {   # user proto
         cmode=${row%%|*}; cproto=${row#*|}
         [ "$cmode" = 1 ] || return 1
     else
-        # По умолчанию включены только серверы с политикой all (и выданные
-        # админом grant — эта ветка к ним не попадает).
-        [ "$policy" = all ] || return 1
+        # По умолчанию включены all и limited (лишние limited отсекает
+        # подписка/конфиги по слотам); none — только через grant выше.
+        case "$policy" in all|limited) ;; *) return 1 ;; esac
         cproto="*"
     fi
     [ -z "$cproto" ] || [ "$cproto" = "*" ] && return 0

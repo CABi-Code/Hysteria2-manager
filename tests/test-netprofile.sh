@@ -27,15 +27,17 @@ printf 'hy2|1|1|443|udp\n' > "$PEERS_DIR/gr.test.protocols"
 proto_state_lines() { printf 'hy2|1|1|443|udp\nvless|1|1|8443|tcp\n'; }
 cluster_peer_name() { printf '%s' "$1"; }
 
-# --- политика: all включён по умолчанию, limited — выключен ---
+# --- политика: all и limited включены по умолчанию, слоты считаются ---
 net_server_selected u fin.test || fail "сервер all не включён по умолчанию"
-net_server_selected u deu.test && fail "сервер limited включён по умолчанию"
-[ "$(net_slots_used u)" = 0 ] || fail "слот занят без выбора"
+net_server_selected u deu.test || fail "сервер limited не включён по умолчанию"
+[ "$(net_slots_used u)" = 2 ] || fail "limited не заняли слоты"
 
-# --- included limited занимает слот ---
+# --- выключить и включить обратно ---
+net_client_set u deu.test 0 '*'
+net_server_selected u deu.test && fail "limited не выключился"
+[ "$(net_slots_used u)" = 1 ] || fail "выключенный limited занимает слот"
 net_client_set u deu.test 1 '*'
 net_server_selected u deu.test || fail "limited не включился"
-[ "$(net_slots_used u)" = 1 ] || fail "limited не занял слот"
 
 # --- слотов меньше, чем выбрано: лишний гасится явной записью ---
 net_client_set u gr.test 1 '*'

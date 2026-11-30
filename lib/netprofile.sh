@@ -22,6 +22,7 @@
 #   all      — доступен всем без ограничений (не занимает слот);
 #   limited  — доступен в пределах слотов (по умолчанию 3, докупаются);
 #   none     — не доступен никому по умолчанию; только админ через grant.
+#   Нет файла — limited: три базовых слота по умолчанию покрывают три ноды.
 #
 # Слоты: netslots.dat «user|slots|ts». Считаются только ВЫБРАННЫЕ серверы с
 # политикой limited, кроме выданных админом (grant). Слоты — атрибут подписки,
@@ -103,7 +104,7 @@ net_server_policy() {   # [host] -> all|limited|none
         p=$(cat "$PEERS_DIR"/*.serveraccess 2>/dev/null \
             | awk -F'|' -v h="$host" '($1 "")==(h "") && $2 ~ /^(all|limited|none)$/ {print $2; exit}')
     fi
-    case "$p" in all|limited|none) printf '%s' "$p" ;; *) printf 'all' ;; esac
+    case "$p" in all|limited|none) printf '%s' "$p" ;; *) printf 'limited' ;; esac
 }
 
 net_server_policy_line() {
@@ -275,8 +276,9 @@ net_server_selected() {   # user host
     if [ -n "$cmode" ]; then
         [ "$cmode" = 1 ] || return 1
     else
-        # default: all — включён, limited/none — выключен. grant включает.
-        if [ "$amode" = grant ]; then :; elif [ "$policy" = all ]; then :; else return 1; fi
+        # default: all и limited — включены, none — выключен. grant включает.
+        # Ограничение по слотам ниже само отсечёт лишние limited-серверы.
+        if [ "$amode" = grant ] || [ "$policy" = all ] || [ "$policy" = limited ]; then :; else return 1; fi
     fi
 
     # Слоты: если limited и не grant, сервер должен попасть в первые N.
@@ -305,15 +307,16 @@ net_server_selected_raw() {   # user host
     if [ -n "$cmode" ]; then [ "$cmode" = 1 ] && return 0 || return 1; fi
     [ "$amode" = grant ] && return 0
     [ "$policy" = all ] && return 0
+    [ "$policy" = limited ] && return 0
     return 1
 }
 
-net_slots_used() {   # user
+net_slots_used() {   # user — занято эффективно (не больше числа слотов)
     local user="$1" host _ used=0
     while IFS=$'\t' read -r host _; do
         [ -n "$host" ] || continue
         net_server_counts_slot "$user" "$host" || continue
-        net_server_selected_raw "$user" "$host" && used=$((used + 1))
+        net_server_selected "$user" "$host" && used=$((used + 1))
     done < <(net_servers "$user")
     echo "$used"
 }
@@ -504,9 +507,10 @@ net_state_lines() {   # user
         if [ "$amode" = block ]; then av=0; reason="blocked"; fi
         if [ "$amode" != grant ] && [ "$policy" = none ]; then av=0; reason="not_available"; fi
         if [ "$av" = 1 ]; then
-            if net_server_selected_raw "$user" "$host"; then sel=1; else sel=0; fi
+            if net_server_selected "$user" "$host"; then sel=1; else sel=0; fi
             if [ "$sel" = 0 ] && net_server_counts_slot "$user" "$host"; then
-                # Мест нет — это ошибка при попытке включить.
+                # Сервер выбран по умолчанию, но мест нет — это ошибка при
+                # попытке включить (и повод докупить слоты).
                 [ "$used" -ge "$slots" ] && reason="slot_limit"
             fi
         else
