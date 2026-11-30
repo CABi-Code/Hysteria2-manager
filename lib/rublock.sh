@@ -52,20 +52,26 @@ _rublock_srs() {   # name repo -> путь к файлу или пусто
     fi
     [ -s "$f" ] && printf '%s' "$f"
 }
-rublock_singbox_route() {   # печатает ',"route":{...}' или ничего
-    rublock_enabled || return 0
-    local t sfx="" sets="" tags="" f
-    for t in $RUBLOCK_TLDS; do sfx+="${sfx:+,}\".$t\""; done
-    for f in "geosite-${RUBLOCK_GEOSITE}:sing-geosite" "geoip-${RUBLOCK_GEOIP}:sing-geoip"; do
-        local p; p=$(_rublock_srs "${f%%:*}" "${f#*:}") || continue
-        [ -n "$p" ] || continue
-        sets+="${sets:+,}{\"tag\":\"${f%%:*}\",\"type\":\"local\",\"format\":\"binary\",\"path\":\"$p\"}"
-        tags+="${tags:+,}\"${f%%:*}\""
-    done
-    local by_set=""
-    [ -n "$tags" ] && by_set=", { \"rule_set\": [$tags], \"action\": \"reject\" }"
-    printf ',\n  "route": { "rule_set": [%s], "rules": [ { "action": "sniff" }, { "domain_suffix": [%s], "action": "reject" }%s ] }' \
-        "$sets" "$sfx" "$by_set"
+rublock_singbox_route() {   # [final_tag] -> ',"route":{...}' или ничего
+    local final="${1:-}" t sfx="" sets="" tags="" f
+    # route нужен и без РФ-блока, если задан внешний прокси: в нём живёт final.
+    if ! rublock_enabled && [ -z "$final" ]; then return 0; fi
+    if rublock_enabled; then
+        for t in $RUBLOCK_TLDS; do sfx+="${sfx:+,}\".$t\""; done
+        for f in "geosite-${RUBLOCK_GEOSITE}:sing-geosite" "geoip-${RUBLOCK_GEOIP}:sing-geoip"; do
+            local p; p=$(_rublock_srs "${f%%:*}" "${f#*:}") || continue
+            [ -n "$p" ] || continue
+            sets+="${sets:+,}{\"tag\":\"${f%%:*}\",\"type\":\"local\",\"format\":\"binary\",\"path\":\"$p\"}"
+            tags+="${tags:+,}\"${f%%:*}\""
+        done
+    fi
+    local by_set="" rules='{ "action": "sniff" }'
+    if [ -n "$tags" ]; then
+        rules+=', { "domain_suffix": ['"$sfx"'], "action": "reject" }'
+        rules+=', { "rule_set": ['"$tags"'], "action": "reject" }'
+    fi
+    printf ',\n  "route": { "rule_set": [%s], "rules": [ %s ]%s }' \
+        "$sets" "$rules" "${final:+,\"final\":\"$final\"}"
 }
 
 # ---------- Hysteria: блок acl в /etc/hysteria/config.yaml ----------

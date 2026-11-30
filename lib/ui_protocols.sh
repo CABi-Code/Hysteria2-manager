@@ -198,6 +198,114 @@ hysteria_detail_menu() {
     done
 }
 
+# ---- Выход через внешние прокси (upstream) ----
+# Список неограничен. Формат ввода — «host:port:login:password» (тип по
+# умолчанию socks5) либо с префиксом http:// / socks5://. Через прокси идут
+# VLESS/SS/Trojan (Xray) и TUIC (sing-box); Hysteria2 исходящий прокси не
+# умеет — это ограничение движка, оно написано на экране.
+proxies_menu() {
+    while true; do
+        clear
+        local -a names
+        names=()
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        echo "  🌍 Выход через прокси (upstream)"
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        echo "  Режим: $(proxy_route_enabled && echo '💚 трафик протоколов идёт через прокси' || echo '⚪ напрямую (прокси не используются)')"
+        echo "  ⓘ Hysteria2 исходящий прокси не поддерживает — она всегда идёт напрямую."
+        echo ""
+        if [ "$(proxy_count)" = 0 ]; then
+            echo "  Прокси не заданы."
+        else
+            printf "  %-3s %-10s %-7s %-26s %-10s %s\n" "№" "Имя" "Тип" "Адрес" "Состояние" "Логин"
+            local i=0 name type host port user pass en
+            while IFS='|' read -r name type host port user pass en; do
+                [ -n "$name" ] || continue
+                i=$((i+1)); names+=("$name")
+                printf "  %-3s %-10s %-7s %-26s %-10s %s\n" \
+                    "$i" "$name" "$type" "$host:$port" \
+                    "$([ "$en" = 1 ] && echo '💚 вкл' || echo '⚪ выкл')" "${user:-—}"
+            done < <(proxy_rows)
+        fi
+        echo ""
+        echo "  a. ➕ Добавить (host:port:login:password или socks5://…/http://…)"
+        echo "  d. 🗑  Удалить по номеру"
+        echo "  t. 🔌 Проверить все (реальный запрос через прокси)"
+        echo "  o. Включить/выключить прокси по номеру"
+        echo "  r. 🔀 Режим: $(proxy_route_enabled && echo 'вернуть напрямую' || echo 'пустить трафик через прокси')"
+        echo "  0. ↩  Назад"
+        echo ""
+        local c; ask c "  Выберите: "
+        case "$c" in
+            ""|0) return ;;
+            a|A)
+                echo "  Пример: 82.39.238.49:23819:user:pass"
+                echo "  Без логина/пароля: host:port   ·   HTTP: http://host:port:user:pass"
+                local spec nm
+                ask spec "  Прокси: "
+                [ -n "$spec" ] || continue
+                ask nm "  Имя (Enter — авто): "
+                if nm=$(proxy_add_spec "$spec" "$nm"); then
+                    echo "  ✅ Добавлен «$nm»."
+                    if proxy_route_enabled; then
+                        proxy_apply
+                    else
+                        echo "  ⓘ Включите режим (r), чтобы трафик пошёл через прокси."
+                    fi
+                else
+                    echo "  ❌ Не разобрал. Нужно host:port[:login:password]."
+                fi
+                pause ;;
+            d|D)
+                local n; ask n "  Номер для удаления: "
+                if [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -ge 1 ] && [ "$n" -le "${#names[@]}" ]; then
+                    proxy_del "${names[$((n-1))]}" && echo "  ✅ Удалён."
+                    proxy_route_enabled && proxy_apply
+                else
+                    echo "  ❌ Нет такого номера."
+                fi
+                pause ;;
+            t|T)
+                [ "${#names[@]}" -gt 0 ] || { pause; continue; }
+                local nm
+                for nm in "${names[@]}"; do
+                    printf "  %-10s : " "$nm"
+                    proxy_test "$nm" || true
+                    echo ""
+                done
+                pause ;;
+            o|O)
+                local n; ask n "  Номер: "
+                if [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -ge 1 ] && [ "$n" -le "${#names[@]}" ]; then
+                    local nm="${names[$((n-1))]}" cur
+                    cur=$(proxy_get_row "$nm" | cut -d'|' -f7)
+                    if [ "$cur" = 1 ]; then proxy_set_enabled "$nm" 0; echo "  ⚪ Выключен."
+                    else proxy_set_enabled "$nm" 1; echo "  💚 Включён."; fi
+                    proxy_route_enabled && proxy_apply
+                else
+                    echo "  ❌ Нет такого номера."
+                fi
+                pause ;;
+            r|R)
+                if proxy_route_enabled; then
+                    proxy_route_set 0
+                    proxy_apply
+                    echo "  ⚪ Трафик снова идёт напрямую."
+                else
+                    if [ "$(proxy_enabled_rows | grep -c .)" = 0 ]; then
+                        echo "  ❌ Нет включённых прокси — сначала добавьте и включите."
+                    else
+                        proxy_route_set 1
+                        proxy_apply
+                        echo "  💚 Трафик протоколов пойдёт через прокси (кроме Hysteria2)."
+                    fi
+                fi
+                pause ;;
+            *) echo "  ❌ Неверный выбор!"; sleep 1 ;;
+        esac
+    done
+}
+
 protocols_menu() {
     while true; do
         clear
@@ -233,6 +341,9 @@ protocols_menu() {
         echo "  8. 🔁 Переустановить/пересобрать сервисы (bootstrap)"
         echo "  9. 🔍 Диагностика (версии бинарников, статус, порты)"
         echo " 10. 🌐 Протоколы по нодам кластера"
+        if declare -F proxy_status_line >/dev/null 2>&1; then
+            echo " 11. 🌍 Выход через прокси: $(proxy_status_line)"
+        fi
         echo "  0. ↩  Назад"
         echo ""
         local choice
@@ -270,6 +381,7 @@ protocols_menu() {
                 ;;
             9) proto_diagnose_menu ;;
             10) proto_cluster_screen ;;
+            11) proxies_menu ;;
             0) return ;;
             *) echo "  ❌ Неверный выбор!"; sleep 1 ;;
         esac

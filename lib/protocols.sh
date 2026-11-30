@@ -570,6 +570,14 @@ proto_write_xray_config() {
     # gRPC API (statsquery/statsonlineiplist), а не разбором лога. dnsLog=false
     # по той же причине — резолвы туда же. error-лог на warning оставлен: по нему
     # видно, что сервис не поднялся.
+    # Внешние прокси (если заданы): outbounds + balancer + правило ПОСЛЕДНИМ,
+    # чтобы служебный API и РФ-правила оставались выше и не уходили в прокси.
+    local pxo="" pxb="" pxr=""
+    if declare -F proxy_xray_outbounds >/dev/null 2>&1; then
+        pxo=$(proxy_xray_outbounds)
+        pxb=$(proxy_xray_balancer)
+        pxr=$(proxy_xray_rule)
+    fi
     cat > "$XRAY_CONFIG" <<EOF
 {
   "log": { "loglevel": "warning", "access": "none", "dnsLog": false },
@@ -584,8 +592,8 @@ proto_write_xray_config() {
     { "listen": "127.0.0.1", "port": ${XRAY_API_PORT}, "protocol": "dokodemo-door",
       "settings": { "address": "127.0.0.1" }, "tag": "api" }
   ],
-  "outbounds": [ { "protocol": "freedom", "tag": "direct" }$(rublock_xray_outbound) ],
-  "routing": { "rules": [ { "type": "field", "inboundTag": ["api"], "outboundTag": "api" }$(rublock_xray_rules) ] }
+  "outbounds": [ { "protocol": "freedom", "tag": "direct" }$(rublock_xray_outbound)${pxo} ],
+  "routing": { $([ -n "$pxb" ] && printf '"balancers": [%s], ' "${pxb#,}")"rules": [ { "type": "field", "inboundTag": ["api"], "outboundTag": "api" }$(rublock_xray_rules)${pxr} ] }
 }
 EOF
     chmod 600 "$XRAY_CONFIG" 2>/dev/null
@@ -602,6 +610,13 @@ proto_write_singbox_config() {
     # адреса, куда ходят клиенты. Ничего из этого сервис не читает (трафик TUIC
     # берётся из Clash API), а причина, по которой сервис не стартовал, остаётся
     # видна: конфиг с ошибкой роняет sing-box с FATAL.
+    # Внешние прокси: outbounds + urltest, route.final уходит в него. РФ-правила
+    # остаются выше final и по-прежнему отбивают российские сайты напрямую.
+    local sbo="" sbf=""
+    if declare -F proxy_singbox_outbounds >/dev/null 2>&1; then
+        sbo=$(proxy_singbox_outbounds)
+        sbf=$(proxy_singbox_final)
+    fi
     cat > "$SINGBOX_CONFIG" <<EOF
 {
   "log": { "level": "fatal" },
@@ -622,7 +637,7 @@ proto_write_singbox_config() {
       }
     }
   ],
-  "outbounds": [ { "type": "direct", "tag": "direct" } ]$(rublock_singbox_route),
+  "outbounds": [ { "type": "direct", "tag": "direct" }${sbo} ]$(rublock_singbox_route "$sbf"),
   "experimental": {
     "clash_api": { "external_controller": "127.0.0.1:${SINGBOX_API_PORT}", "secret": "${secret}" }
   }
