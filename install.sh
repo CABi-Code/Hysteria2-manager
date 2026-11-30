@@ -106,7 +106,7 @@ install_manager_files() {
     # Список модулей берём ИЗ скачанного hy2-manager.sh (единый источник правды),
     # чтобы install.sh не рассинхронился при добавлении новых модулей. Fallback —
     # MANAGER_LIBS (если парсинг не удался).
-    libs=$(grep -oP '_required_libs=\(\K[^)]*' "$stage/hy2-manager.sh" 2>/dev/null)
+    libs=$(grep -oP '_required_libs=\(\K[^)]*' "$stage/hy2-manager.sh" 2>/dev/null || true)
     [ -n "$libs" ] || { libs="${MANAGER_LIBS[*]}"; parsed=0; }
     mkdir -p "$stage/lib"
     for f in $libs; do
@@ -125,7 +125,8 @@ install_manager_files() {
     mkdir -p "$stage/webapi"
     if curl -fsSL --max-time 20 "$REPO_URL/webapi/FILES" -o "$stage/webapi/FILES" 2>/dev/null \
        && [ -s "$stage/webapi/FILES" ]; then
-        webapi_list=$(grep -E '^[A-Za-z0-9._-]+$' "$stage/webapi/FILES")
+        webapi_list=$(grep -E '^[A-Za-z0-9._-]+$' "$stage/webapi/FILES" 2>/dev/null || true)
+        [ -n "$webapi_list" ] || webapi_list="$MANAGER_WEBAPI_FILES"
     else
         webapi_list="$MANAGER_WEBAPI_FILES"
         rm -f "$stage/webapi/FILES"
