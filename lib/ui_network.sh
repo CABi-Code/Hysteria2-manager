@@ -29,6 +29,16 @@ _net_protocols_menu() {   # user host [admin]
     else
         allowed=$(net_admin_protos "$user" "$host")
         cur=$(net_client_protos "$user" "$host")
+        # Клиенту показываем только разрешённые админом протоколы: иначе он
+        # включал бы то, что всё равно не попадёт в подписку.
+        if [ "$allowed" != "*" ]; then
+            local -a _k=()
+            for k in "${keys[@]}"; do
+                case ",$allowed," in *",$k,"*) _k+=("$k") ;; esac
+            done
+            keys=("${_k[@]}")
+            [ ${#keys[@]} -gt 0 ] || { echo "  Админ не разрешил ни одного протокола."; pause; return; }
+        fi
     fi
     # «*» разворачиваем в список, иначе непонятно, что снимать.
     case "$cur" in ""|"*") cur=$(IFS=,; echo "${keys[*]}") ;; esac
