@@ -61,8 +61,11 @@ ROUTES = [
     ("GET", re.compile(r"^/v1/users/([^/]+)/network$"), "read", "h_network"),
     ("POST", re.compile(r"^/v1/users/([^/]+)/network/server$"), "users", "h_network_server"),
     ("POST", re.compile(r"^/v1/users/([^/]+)/network/protocols$"), "users", "h_network_protocols"),
+    ("POST", re.compile(r"^/v1/users/([^/]+)/network/order$"), "users", "h_network_order"),
     ("POST", re.compile(r"^/v1/users/([^/]+)/network/proxy$"), "users", "h_network_proxy"),
     ("DELETE", re.compile(r"^/v1/users/([^/]+)/network/proxy/([^/]+)$"), "users", "h_network_proxy_del"),
+    ("POST", re.compile(r"^/v1/users/([^/]+)/network/proxies$"), "users", "h_network_proxies"),
+    ("DELETE", re.compile(r"^/v1/users/([^/]+)/network/proxies/([^/]+)$"), "users", "h_network_proxies_del"),
     ("POST", re.compile(r"^/v1/users/([^/]+)/server-slots$"), "users", "h_server_slots"),
     ("GET", re.compile(r"^/v1/users/([^/]+)/devices$"), "read", "h_devices"),
     # Адреса, которые нода помнит про юзера. Заведено для экрана «мои данные» в
@@ -350,6 +353,34 @@ class Handler(BaseHTTPRequestHandler):
         self.dispatch("net-select", user, host, "1" if enabled else "0")
         return network_payload(user)
 
+    def h_network_order(self, name):
+        user = need_username(name)
+        servers = self.body.get("servers")
+        proxies = self.body.get("proxies")
+        if servers is not None:
+            if not isinstance(servers, list) or not 1 <= len(servers) <= 64:
+                raise ApiError(400, "invalid_servers", "servers: список серверов")
+            clean = []
+            for host in servers:
+                if not isinstance(host, str) or not RE_SERVER_HOST.fullmatch(host):
+                    raise ApiError(400, "invalid_host", "host: домен или IP сервера")
+                if host not in clean:
+                    clean.append(host)
+            self.dispatch("net-order", user, *clean)
+        if proxies is not None:
+            if not isinstance(proxies, list) or not 1 <= len(proxies) <= 100:
+                raise ApiError(400, "invalid_proxies", "proxies: список id")
+            clean_p = []
+            for pid in proxies:
+                if not isinstance(pid, str) or not RE_USERNAME.fullmatch(pid):
+                    raise ApiError(400, "invalid_id", "id: идентификатор прокси")
+                if pid not in clean_p:
+                    clean_p.append(pid)
+            self.dispatch("net-proxies-order", user, *clean_p)
+        if servers is None and proxies is None:
+            raise ApiError(400, "invalid_order", "servers или proxies")
+        return network_payload(user)
+
     def h_network_protocols(self, name):
         user = need_username(name)
         host = self.body.get("host")
@@ -378,6 +409,7 @@ class Handler(BaseHTTPRequestHandler):
         login = b.get("login", "")
         password = b.get("password")
         enabled = b.get("enabled", True)
+        protocol = b.get("protocol", "")
         if not isinstance(host, str) or not RE_SERVER_HOST.fullmatch(host):
             raise ApiError(400, "invalid_host", "host: домен или IP сервера")
         if mode not in ("via", "direct"):
@@ -395,10 +427,18 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "invalid_password", "пароль: до 128 символов, без |")
         if not isinstance(enabled, bool):
             raise ApiError(400, "invalid_enabled", "enabled: true или false")
+        if mode == "via":
+            if protocol not in ("vless", "vlessx", "ss", "trojan"):
+                raise ApiError(400, "invalid_protocol", "protocol: vless, vlessx, ss или trojan")
+        else:
+            protocol = ""
         # Пароль — в окружении, не в argv: dispatch.sh читает HY2M_PROXY_PASS.
+        args = ["net-proxy", user, host, mode, ptype, phost, str(pport), login,
+                "1" if enabled else "0"]
+        if protocol:
+            args.append(protocol)
         res, err = run_dispatch(
-            "net-proxy", user, host, mode, ptype, phost, str(pport), login,
-            "1" if enabled else "0",
+            *args,
             extra_env={"HY2M_PROXY_PASS": password if password is not None else ""},
         )
         if err:
@@ -412,6 +452,50 @@ class Handler(BaseHTTPRequestHandler):
         if not RE_SERVER_HOST.fullmatch(host or ""):
             raise ApiError(400, "invalid_host", "host: домен или IP сервера")
         self.dispatch("net-proxy-del", user, host)
+        return network_payload(user)
+
+    def h_network_proxies(self, name):
+        user = need_username(name)
+        b = self.body
+        pid = b.get("id") or "-"
+        if pid != "-" and not RE_USERNAME.fullmatch(pid):
+            raise ApiError(400, "invalid_id", "id: идентификатор прокси")
+        ptype = b.get("type", "socks5")
+        phost = b.get("proxy_host")
+        pport = b.get("proxy_port")
+        login = b.get("login", "")
+        password = b.get("password")
+        enabled = b.get("enabled", True)
+        pos = b.get("pos", 0)
+        if ptype not in ("socks5", "http"):
+            raise ApiError(400, "invalid_type", "type: socks5 или http")
+        if not isinstance(phost, str) or not RE_SERVER_HOST.fullmatch(phost):
+            raise ApiError(400, "invalid_proxy_host", "proxy_host: домен или IP прокси")
+        if not (is_int(pport) and 1 <= pport <= 65535):
+            raise ApiError(400, "invalid_proxy_port", "proxy_port: 1..65535")
+        if not isinstance(login, str) or len(login) > 128 or "|" in login or "\n" in login:
+            raise ApiError(400, "invalid_login", "логин: до 128 символов, без |")
+        if password is not None and (not isinstance(password, str) or len(password) > 128
+                                     or "|" in password or "\n" in password):
+            raise ApiError(400, "invalid_password", "пароль: до 128 символов, без |")
+        if not isinstance(enabled, bool):
+            raise ApiError(400, "invalid_enabled", "enabled: true или false")
+        if not (is_int(pos) and 0 <= pos <= 1000):
+            raise ApiError(400, "invalid_pos", "pos: 0..1000")
+        res, err = run_dispatch(
+            "net-proxy-direct", user, pid, ptype, phost, str(pport), login,
+            "1" if enabled else "0", str(pos),
+            extra_env={"HY2M_PROXY_PASS": password if password is not None else ""},
+        )
+        if err:
+            raise ApiError(*err)
+        return network_payload(user)
+
+    def h_network_proxies_del(self, name, pid):
+        user = need_username(name)
+        if not RE_USERNAME.fullmatch(pid or ""):
+            raise ApiError(400, "invalid_id", "id: идентификатор прокси")
+        self.dispatch("net-proxy-direct-del", user, pid)
         return network_payload(user)
 
     def h_server_slots(self, name):

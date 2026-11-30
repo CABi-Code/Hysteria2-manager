@@ -47,6 +47,16 @@ net_server_selected u deu.test || fail "первый limited потерял ме
 net_server_selected u gr.test && fail "сервер остался включён сверх слотов"
 [ "$(net_client_mode u gr.test)" = 0 ] || fail "лишний сервер не записан как выключенный"
 
+# --- порядок серверов: первый в списке и есть «по умолчанию» ---
+net_order_set u gr.test fin.test
+[ "$(net_servers u | cut -f1 | head -1)" = gr.test ] || fail "порядок серверов не сохранился"
+[ "$(net_proto_order_csv u deu.test | cut -d, -f1)" = hy2 ] || fail "протоколы потеряли порядок"
+
+# --- порядок протоколов клиента ---
+net_client_set u fin.test 1 "vless,hy2"
+[ "$(net_client_set u fin.test 1 "vless,hy2"; net_proto_order_csv u fin.test | cut -d, -f1)" = vless ] \
+    || fail "порядок протоколов не сохранился"
+
 # --- админ block и grant ---
 printf 'u|1|%s\n' "$(date +%s)" > "$NETSLOTS_FILE"
 net_admin_set u deu.test block
@@ -65,28 +75,52 @@ net_filter_links u <<< $'fin.test\thysteria2://u:p@fin.test:443#HY2\nfin.test\tv
 net_filter_links u <<< $'fin.test\thysteria2://u:p@fin.test:443#HY2' | grep -q '^hysteria2://' \
     || fail "фильтр вырезал разрешённый hy2"
 
-# --- свой прокси: direct даёт отдельный ключ, via — нет ---
-HY2M_PROXY_PASS=pass net_proxy_set u fin.test direct socks5 93.184.216.34 1080 user 1 >/dev/null || fail "прокси не сохранён"
-net_proxy_direct_keys u | grep -q 'socks://' || fail "direct-прокси не дал ключ"
-HY2M_PROXY_PASS=pass net_proxy_set u fin.test via socks5 93.184.216.34 1080 user 1 >/dev/null || fail "via не сохранён"
+# --- свой via-прокси привязан к протоколу и не даёт отдельный ключ ---
+HY2M_PROXY_PASS=pass net_proxy_set u fin.test via socks5 93.184.216.34 1080 user 1 vless >/dev/null || fail "via не сохранён"
+[ "$(net_proxy_proto u fin.test)" = vless ] || fail "via не привязан к протоколу"
 net_proxy_direct_keys u | grep -q 'socks://' && fail "via-прокси попал в подписку отдельным ключом"
 
+# --- прямой прокси не привязан к серверу и даёт отдельный ключ ---
+pid=$(net_proxy_direct_set u "" socks5 93.184.216.34 1080 user 1 0) || fail "direct не сохранён"
+[ -n "$pid" ] || fail "direct не получил id"
+net_proxy_direct_keys u | grep -q 'socks://' || fail "direct-прокси не дал ключ"
+[ "$(net_proxy_direct_count u)" = 1 ] || fail "direct не посчитан"
+
 # --- JSON-фрагмент Xray остаётся валидным даже с кавычкой в пароле ---
-HY2M_PROXY_PASS='p"x' net_proxy_set u fin.test via socks5 93.184.216.34 1080 'u"x' 1 >/dev/null || fail "прокси с кавычкой не сохранён"
+HY2M_PROXY_PASS='p"x' net_proxy_set u fin.test via socks5 93.184.216.34 1080 'u"x' 1 vless >/dev/null || fail "прокси с кавычкой не сохранён"
 jq -e . >/dev/null <<<"{ \"outbounds\": [ {\"protocol\":\"freedom\",\"tag\":\"direct\"}$(net_proxy_xray_outbounds) ] }" \
     || fail "JSON Xray с прокси сломан"
 jq -e . >/dev/null <<<"{ \"routing\": { \"rules\": [ $(net_proxy_xray_rules | sed 's/^,//') ] } }" \
     || fail "JSON правил Xray с прокси сломан"
 
 # --- приватный прокси запрещён ---
-HY2M_PROXY_PASS=pass net_proxy_set u fin.test via socks5 127.0.0.1 1080 '' 1 >/dev/null 2>&1
-[ $? = 2 ] || fail "приватный адрес прокси принят"
+HY2M_PROXY_PASS=pass net_proxy_set u fin.test via socks5 127.0.0.1 1080 '' 1 vless >/dev/null 2>&1
+[ $? = 2 ] || fail "приватный адрес via принят"
+net_proxy_direct_set u "" socks5 127.0.0.1 1080 '' 1 0 >/dev/null 2>&1
+[ $? = 2 ] || fail "приватный адрес direct принят"
 
-# --- удаление прокси — надгробие, а не исчезновение строки ---
+# --- удаление via — надгробие, direct — надгробие по id ---
 net_proxy_del u fin.test
 row=$(net_proxy_row u fin.test)
-[ -n "$row" ] || fail "надгробие прокси не записано"
-[ -z "$(printf '%s' "$row" | cut -d'|' -f5)" ] || fail "надгробие содержит адрес"
+[ -n "$row" ] || fail "надгробие via не записано"
+[ -z "$(printf '%s' "$row" | cut -d'|' -f5)" ] || fail "надгробие via содержит адрес"
+net_proxy_direct_del u "$pid"
+row=$(net_proxy_direct_row u "$pid")
+[ -n "$row" ] || fail "надгробие direct не записано"
+[ -z "$(printf '%s' "$row" | cut -d'|' -f4)" ] || fail "надгробие direct содержит адрес"
+
+# --- прямые прокси: максимум и порядок ---
+NET_PROXY_DIRECT_MAX=2
+d1=$(net_proxy_direct_set u "" socks5 93.184.216.40 1080 '' 1 0) || fail "direct 1 не сохранён"
+d2=$(net_proxy_direct_set u "" socks5 93.184.216.41 1080 '' 1 0) || fail "direct 2 не сохранён"
+net_proxy_direct_set u "" socks5 93.184.216.42 1080 '' 1 0 >/dev/null 2>&1
+[ $? = 4 ] || fail "прямые прокси не ограничены максимумом"
+first=$(net_proxy_direct_keys u | head -1)
+[ -n "$first" ] || fail "прямые прокси не попали в подписку"
+net_proxy_direct_order u "$d2" "$d1"
+first_after=$(net_proxy_direct_keys u | head -1)
+case "$first_after" in *93.184.216.41*) ;; *) fail "порядок прокси не сохранился" ;; esac
+net_proxy_direct_del u "$d1"; net_proxy_direct_del u "$d2"
 
 # --- фильтр знает протокол по URI и хост сервера ---
 [ "$(net_link_proto 'hysteria2://u:p@h:443#x')" = hy2 ] || fail "hy2 не распознан"

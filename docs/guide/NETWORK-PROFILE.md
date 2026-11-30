@@ -17,7 +17,9 @@
 | `netaccess.dat` | админ | `user\|host\|mode\|protocols\|ts` | разрешения: `allow`, `block`, `grant` |
 | `netprofile.dat` | клиент/кабинет | `user\|host\|enabled\|protocols\|ts` | выбор: `1/0`, `*` или список |
 | `netslots.dat` | админ/биллинг | `user\|slots\|ts` | сколько серверов «в пределах слотов» доступно |
-| `netproxy.dat` | клиент | `user\|host\|mode\|type\|phost\|pport\|login\|pass\|enabled\|ts` | свой прокси |
+| `netproxy.dat` | клиент | `user\|host\|mode\|type\|phost\|pport\|login\|pass\|enabled\|ts\|proto` | via-прокси под протоколом |
+| `netproxy_direct.dat` | клиент | `user\|id\|type\|phost\|pport\|login\|pass\|enabled\|pos\|ts` | прямые прокси без сервера |
+| `netorder.dat` | клиент | `user\|host\|pos\|ts` | порядок серверов в подписке |
 
 Все четыре пользовательских файла **кластерные** и сливаются LWW по `ts`
 (`cluster_apply_net*`). Политика сервера — факт о самой ноде, как `nodeinfo`:
@@ -64,7 +66,10 @@
 `net_enforce_slots` гасит лишние limited-серверы **явной записью** клиента:
 кабинет должен показать «выключен», а не молча выкинуть сервер из подписки.
 Проверка стоит и при записи (`dispatch.sh net-select` → `409 server_slot_limit`),
-и при каждом слиянии кластера.
+и при каждом слиянии кластера. Порядок серверов (`netorder.dat`) задаёт, какие
+именно limited-серверы попадают в первые N: первый сервер в профиле — он же
+«сервер по умолчанию» (первый ключ подписки, старый `prefer` синхронизируется
+автоматически).
 
 ## Протоколы
 
@@ -84,30 +89,32 @@
 
 ## Свой прокси
 
-Формат ввода в кабинете: `host:port:login:password`, тип SOCKS5/HTTP.
-Приватные и локальные адреса запрещены (`net_proxy_private_host`): иначе узел
-стал бы посредником во внутреннюю сеть.
+Формат ввода в кабинете: одной строкой `host:port:login:password` (тип
+SOCKS5/HTTP выбирается рядом). Приватные и локальные адреса запрещены
+(`net_proxy_private_host`): иначе узел стал бы посредником во внутреннюю сеть.
 
-Два режима:
+Два вида:
 
-| Режим | Что происходит |
+| Вид | Что происходит |
 |---|---|
-| `via` | трафик Xray этого человека на этой ноде идёт через его прокси (outbound + правило по `email`). Наш сервер — посредник |
-| `direct` | прокси добавляется в подписку отдельным ключом `socks://`/`http://`; наш сервер в маршруте не участвует |
+| `via` | трафик выбранного протокола Xray этого человека на этой ноде идёт через его прокси: outbound плюс правило по `email`+`inboundTag`. Наш сервер — посредник |
+| `direct` | прокси добавляется в подписку отдельным ключом `socks://`/`http://`; наш сервер в маршруте не участвует. До 100 штук, сервера у него нет |
 
-Hysteria2 и TUIC исходящий прокси не умеют — это ограничение движков. В
-кабинете написано честно; `via` действует только на VLESS/SS/Trojan.
+Hysteria2 и TUIC исходящий прокси не умеют — это ограничение движков, поэтому
+`via` разрешён только для VLESS/VLESS-XHTTP/SS/Trojan. Прокси-строка в
+кабинете висит **под протоколом**, к которому привязана.
 
-Удаление прокси — **надгробие** (`enabled=0`, пустой host), а не удаление
-строки: иначе сосед вернул бы её из кэша.
+Удаление via-прокси — **надгробие** (`enabled=0`, пустой host), а не удаление
+строки: иначе сосед вернул бы её из кэша. Прямые прокси тоже удаляются
+надгробием по `id`.
 
 ## Где править
 
 - **Политика этого сервера** — Настройки → 5 «Подписка / Кластер» → 14.
 - **Профиль человека** — карточка пользователя → 17 «Сетевой профиль»:
   включить/выключить сервер, протоколы (`p`), разрешённые протоколы (`l`),
-  свой прокси (`x`), заблокировать (`b`), выдать (`g`), вернуть правило (`a`),
-  слоты (`s`).
+  свой прокси (`x`), прямые прокси (`d`), заблокировать (`b`), выдать (`g`),
+  вернуть правило (`a`), места (`s`).
 - **Клиент** — кабинет `cibpn-webapp`, экран «Сетевой профиль».
 
 ## API
@@ -117,9 +124,12 @@ Hysteria2 и TUIC исходящий прокси не умеют — это о�
 | `GET /v1/users/{name}/network` | серверы, протоколы, слоты, прокси, цена слотов |
 | `POST /v1/users/{name}/network/server` | `{host, enabled}` |
 | `POST /v1/users/{name}/network/protocols` | `{host, protocols:[…]}` |
-| `POST /v1/users/{name}/network/proxy` | `{host, mode, type, proxy_host, proxy_port, login?, password?, enabled}` |
-| `DELETE /v1/users/{name}/network/proxy/{host}` | удалить прокси |
-| `POST /v1/users/{name}/server-slots` | `{slots}` — число слотов (после оплаты) |
+| `POST /v1/users/{name}/network/order` | `{servers:[…], proxies:[…]}` — порядок серверов и прямых прокси |
+| `POST /v1/users/{name}/network/proxy` | `{host, protocol, mode:"via", type, proxy_host, proxy_port, login?, password?, enabled}` |
+| `DELETE /v1/users/{name}/network/proxy/{host}` | удалить via-прокси |
+| `POST /v1/users/{name}/network/proxies` | прямой прокси `{id?, type, proxy_host, proxy_port, login?, password?, enabled, pos?}` |
+| `DELETE /v1/users/{name}/network/proxies/{id}` | удалить прямой прокси |
+| `POST /v1/users/{name}/server-slots` | `{slots}` — число мест (после оплаты) |
 
 Пароль прокси едет в окружении (`HY2M_PROXY_PASS`), а не в argv: `ps` его не
 видит (P-196).
@@ -128,9 +138,13 @@ Hysteria2 и TUIC исходящий прокси не умеют — это о�
 
 - **Новый протокол** — добавить ключ в `NET_PROTO_KEYS`, `net_proto_name`,
   `net_link_proto` и в `NET_PROTO_ORDER`/`NET_PROTO_LABELS` Python-слоя, плюс
-  проверку в генераторе конфига. Одна точка — `net_proto_allowed`.
+  проверку в генераторе конфига. Одна точка — `net_proto_allowed`. Если он
+  умеет исходящий прокси — добавить в `net_proxy_inbound` и `XRAY_PROTOCOLS`
+  кабинета.
 - **Новая политика сервера** — `net_server_policy` и `net_server_selected_raw`;
   UI-подписи в `net_server_policy_line`.
 - **Другая цена слотов** — `servers.rub_per_day` в админке, код не трогать.
 - **Слоты в тарифе** — `NET_SLOTS_DEFAULT` в `lib/netprofile.sh` и
   `billing.servers` в кабинете должны совпадать.
+- **Потолок прямых прокси** — `NET_PROXY_DIRECT_MAX` в `lib/netprofile.sh` и
+  `directLimit` в `Network.vue`; должны совпадать.

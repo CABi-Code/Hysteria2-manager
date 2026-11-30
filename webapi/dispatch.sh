@@ -221,6 +221,7 @@ case "$verb" in
         _old_protos=$(net_client_protos "$1" "$2")
         net_client_set "$1" "$2" "$3" "$_old_protos" || fail 1 net_save_failed "не удалось сохранить выбор"
         net_enforce_slots "$1"
+        net_order_prefer_sync "$1" >/dev/null 2>&1 || true
         proto_sync_users >/dev/null 2>&1 || true
         regen_user_subscription "$1" >/dev/null 2>&1 || true
         printf 'enabled=%s\n' "$(net_client_mode "$1" "$2")"
@@ -234,18 +235,20 @@ case "$verb" in
         _csv=$(net_norm_protos "$3")
         _enabled=1; [ -z "$_csv" ] && _enabled=0
         net_client_set "$1" "$2" "$_enabled" "${_csv:-*}" || fail 1 net_save_failed "не удалось сохранить протоколы"
+        net_order_prefer_sync "$1" >/dev/null 2>&1 || true
         proto_sync_users >/dev/null 2>&1 || true
         regen_user_subscription "$1" >/dev/null 2>&1 || true
         printf 'protocols=%s\n' "$(net_client_protos "$1" "$2")"
         ;;
 
-    net-proxy)  # <user> <host> <via|direct> <socks5|http> <phost> <pport> <login> <0|1|->
-        [ $# -eq 8 ] || fail 64 bad_args "net-proxy <user> <host> <mode> <type> <phost> <pport> <login> <enabled>"
+    net-proxy)  # <user> <host> <via|direct> <socks5|http> <phost> <pport> <login> <0|1|-> [proto]
+        [ $# -eq 8 ] || [ $# -eq 9 ] || fail 64 bad_args "net-proxy <user> <host> <mode> <type> <phost> <pport> <login> <enabled> [proto]"
         valid_user "$1"; valid_server_host "$2"
         case "$3" in via|direct) ;; *) fail 64 bad_mode "режим: via или direct" ;; esac
         case "$4" in socks5|http) ;; *) fail 64 bad_mode "тип: socks5 или http" ;; esac
         valid_proxy_host "$5"; valid_num "$6"; valid_login "$7"
         case "$8" in 0|1|-) ;; *) fail 64 bad_enabled "ожидалось 0, 1 или -" ;; esac
+        [ $# -eq 9 ] && case "$9" in vless|vlessx|ss|trojan) ;; *) fail 64 bad_protocols "протокол: vless, vlessx, ss или trojan" ;; esac
         db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
         _amode=$(net_admin_mode "$1" "$2"); _pol=$(net_server_policy "$2")
         [ "$_amode" = block ] && fail 3 server_blocked "сервер отключён для этого профиля"
@@ -253,10 +256,11 @@ case "$verb" in
         take_lock
         _en=1; [ "$8" = 0 ] && _en=0
         # Пароль приходит в окружении, а не в argv: `ps` его не видит (P-196).
-        net_proxy_set "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$_en"
+        net_proxy_set "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$_en" "${9:-}"
         case $? in
             0) ;;
             2) fail 3 private_proxy "адрес прокси ведёт во внутреннюю сеть — так нельзя" ;;
+            3) fail 3 bad_protocol "у сервера нет такого Xray-протокола" ;;
             *) fail 1 proxy_failed "не удалось сохранить прокси" ;;
         esac
         declare -F sub_refresh >/dev/null && sub_refresh "$1" >/dev/null 2>&1 || true
@@ -271,6 +275,63 @@ case "$verb" in
         net_proxy_del "$1" "$2"
         declare -F sub_refresh >/dev/null && sub_refresh "$1" >/dev/null 2>&1 || true
         printf 'removed=1\n'
+        ;;
+
+    net-proxy-direct)  # <user> <id|-> <socks5|http> <phost> <pport> <login> <0|1> [pos]
+        [ $# -eq 7 ] || [ $# -eq 8 ] || fail 64 bad_args "net-proxy-direct <user> <id|-> <type> <phost> <pport> <login> <enabled> [pos]"
+        valid_user "$1"
+        [ "$2" = "-" ] || valid_user "$2"
+        case "$3" in socks5|http) ;; *) fail 64 bad_mode "тип: socks5 или http" ;; esac
+        valid_proxy_host "$4"; valid_num "$5"; valid_login "$6"
+        case "$7" in 0|1) ;; *) fail 64 bad_enabled "ожидалось 0 или 1" ;; esac
+        db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
+        take_lock
+        _id=""; [ "$2" = "-" ] || _id="$2"
+        _pos="${8:-0}"
+        _newid=$(net_proxy_direct_set "$1" "$_id" "$3" "$4" "$5" "$6" "$7" "$_pos")
+        case $? in
+            0) ;;
+            2) fail 3 private_proxy "адрес прокси ведёт во внутреннюю сеть — так нельзя" ;;
+            4) fail 3 proxy_limit "достигнут лимит прямых прокси (100)" ;;
+            *) fail 1 proxy_failed "не удалось сохранить прокси" ;;
+        esac
+        declare -F sub_refresh >/dev/null && sub_refresh "$1" >/dev/null 2>&1 || true
+        printf 'proxy_id=%s\nproxies=%s\n' "$_newid" "$(net_proxy_direct_count "$1")"
+        ;;
+
+    net-proxies-order)  # <user> <id> [id...]
+        [ $# -ge 2 ] || fail 64 bad_args "net-proxies-order <user> <id> [id...]"
+        _user="$1"; shift
+        valid_user "$_user"
+        for _id in "$@"; do valid_user "$_id"; done
+        db_user_exists "$_user" || is_user_disabled "$_user" || fail 2 user_not_found "пользователь не найден"
+        take_lock
+        net_proxy_direct_order "$_user" "$@" || fail 1 order_failed "не удалось сохранить порядок прокси"
+        declare -F sub_refresh >/dev/null && sub_refresh "$_user" >/dev/null 2>&1 || true
+        printf 'ordered=%s\n' "$#"
+        ;;
+
+    net-proxy-direct-del)  # <user> <id>
+        [ $# -eq 2 ] || fail 64 bad_args "net-proxy-direct-del <user> <id>"
+        valid_user "$1"; valid_user "$2"
+        db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
+        take_lock
+        net_proxy_direct_del "$1" "$2"
+        declare -F sub_refresh >/dev/null && sub_refresh "$1" >/dev/null 2>&1 || true
+        printf 'removed=1\n'
+        ;;
+
+    net-order)  # <user> <host> [host...]
+        [ $# -ge 2 ] || fail 64 bad_args "net-order <user> <host> [host...]"
+        _user="$1"; shift
+        valid_user "$_user"
+        for _h in "$@"; do valid_server_host "$_h"; done
+        db_user_exists "$_user" || is_user_disabled "$_user" || fail 2 user_not_found "пользователь не найден"
+        take_lock
+        net_order_set "$_user" "$@" || fail 1 order_failed "не удалось сохранить порядок"
+        proto_sync_users >/dev/null 2>&1 || true
+        regen_user_subscription "$_user" >/dev/null 2>&1 || true
+        printf 'ordered=%s\n' "$#"
         ;;
 
     set-server-slots)  # <user> <N>

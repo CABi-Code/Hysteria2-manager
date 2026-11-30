@@ -332,7 +332,8 @@ def network_payload(user):
 
     Логика доступности/слотов — в lib/netprofile.sh (net_state_lines), здесь
     только разбор строк. Одна точка правды: кабинет не пересчитывает правила
-    сам, иначе экран и подписка разъедутся.
+    сам, иначе экран и подписка разъедутся. Порядок серверов и протоколов —
+    тот же, что в подписке: его задаёт человек перетаскиванием.
     """
     active, disabled = user_exists(user)
     if not active and not disabled:
@@ -344,7 +345,9 @@ def network_payload(user):
     slots = {"used": 0, "total": 0, "default": 0, "extra": 0,
              "free": 0, "can_add": False}
     servers = []
-    proxies = {}
+    by_host = {}
+    via = {}
+    direct = []
     for row in rows or []:
         parts = row.split("|")
         if not parts:
@@ -357,20 +360,18 @@ def network_payload(user):
         elif parts[0] == "server" and len(parts) >= 10:
             available = parts[4] == "1"
             selected = parts[5] == "1"
-            prov = _csv_set(parts[8])
+            prov = [k for k in (parts[8] or "").split(",") if k]
             psel = _csv_set(parts[9])
             protocols = []
-            for key in NET_PROTO_ORDER:
-                on_server = prov is None or key in prov
-                if not on_server:
-                    continue
+            for key in prov:
                 protocols.append({
                     "key": key,
                     "name": NET_PROTO_LABELS.get(key, key),
                     "available": True,
                     "selected": selected and (psel is None or key in psel),
+                    "proxy": None,
                 })
-            servers.append({
+            srv = {
                 "host": parts[1],
                 "name": parts[2] or parts[1],
                 "policy": parts[3],
@@ -380,29 +381,38 @@ def network_payload(user):
                 "reason": parts[7] or None,
                 "protocols": protocols,
                 "proxy": None,
-            })
-        elif parts[0] == "proxy" and len(parts) >= 9:
-            srv = parts[1]
-            proxies[srv] = {
-                "enabled": parts[2] == "1",
-                "mode": parts[3],
+            }
+            servers.append(srv)
+            by_host[srv["host"]] = srv
+        elif parts[0] == "proxy" and len(parts) >= 10:
+            kind = parts[1]
+            rec = {
                 "type": parts[4],
                 "host": parts[5],
                 "port": int(parts[6]) if parts[6].isdigit() else None,
                 "login": parts[7],
                 "has_password": parts[8] == "1",
+                "enabled": parts[9] == "1",
             }
+            if kind == "v":
+                rec.update({"kind": "via", "server": parts[2],
+                            "protocol": parts[3], "id": None})
+                via[parts[2]] = rec
+                srv = by_host.get(parts[2])
+                if srv:
+                    srv["proxy"] = rec
+                    for p in srv["protocols"]:
+                        if p["key"] == parts[3]:
+                            p["proxy"] = rec
+            elif kind == "d":
+                rec.update({"kind": "direct", "server": None, "protocol": None,
+                            "id": parts[2], "pos": int(parts[10]) if parts[10].isdigit() else 0})
+                direct.append(rec)
 
-    for srv in servers:
-        proxy = proxies.get(srv["host"])
-        # Строка-могильщик (удалённый прокси) приезжает с пустым host: это не
-        # прокси, а надгробие для LWW — кабинету показывать нечего.
-        if proxy and not proxy.get("host"):
-            proxy = None
-        srv["proxy"] = proxy
-
+    direct.sort(key=lambda r: (r.get("pos", 0), r.get("id", "")))
     expiry = user_expiry(user)
     return {"username": user, "slots": slots, "servers": servers,
+            "proxies": direct,
             "protocol_names": dict(NET_PROTO_LABELS),
             "expiry": expiry,
             "days_left": days_left(expiry),

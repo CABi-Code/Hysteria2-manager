@@ -88,32 +88,33 @@ _net_protocols_menu() {   # user host [admin]
             else
                 net_client_set "$user" "$host" 1 "$cur"
             fi
+            net_order_prefer_sync "$user"
         fi
         _net_profile_refresh "$user"
     done
 }
 
 _net_proxy_menu() {   # user host
-    local user="$1" host="$2" row mode type phost pport login pass en _ts
+    local user="$1" host="$2" row mode type phost pport login pass en _ts proto
     row=$(net_proxy_row "$user" "$host")
     while true; do
         clear
         echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo "  🌍 Свой прокси: $host"
+        echo "  🌍 Свой прокси: $(net_server_label "$host")"
         echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo "  Трафик этого сервера можно выпускать через ваш HTTP/SOCKS5-прокси."
-        echo "  Hysteria2 исходящий прокси не умеет — только VLESS/SS/Trojan."
+        echo "  Трафик выбранного протокола Xray пойдёт через ваш HTTP/SOCKS5-прокси."
+        echo "  Hysteria2 и TUIC так не умеют."
         echo ""
         if [ -z "$row" ] || [ -z "$(printf '%s' "$row" | cut -d'|' -f5)" ]; then
             echo "  Прокси не задан."
         else
-            IFS='|' read -r _ _ mode type phost pport login pass en _ts <<< "$row"
-            echo "  Режим : $([ "$mode" = direct ] && echo 'напрямую (отдельный ключ)' || echo 'через наш сервер (via)')"
-            echo "  Тип   : $type"
-            echo "  Адрес : $phost:$pport"
-            echo "  Логин : ${login:-—}"
-            echo "  Пароль: $([ -n "$pass" ] && echo 'задан' || echo 'нет')"
-            echo "  Статус: $([ "$en" = 1 ] && echo '💚 включён' || echo '⚪ выключен')"
+            IFS='|' read -r _ _ mode type phost pport login pass en _ts proto <<< "$row"
+            echo "  Протокол: ${proto:-—}"
+            echo "  Тип     : $type"
+            echo "  Адрес   : $phost:$pport"
+            echo "  Логин   : ${login:-—}"
+            echo "  Пароль  : $([ -n "$pass" ] && echo 'задан' || echo 'нет')"
+            echo "  Статус  : $([ "$en" = 1 ] && echo '💚 включён' || echo '⚪ выключен')"
         fi
         echo ""
         echo "  1. ✏️  Задать / изменить"
@@ -125,29 +126,27 @@ _net_proxy_menu() {   # user host
         case "$c" in
             1)
                 echo ""
-                echo "  Режим: 1 — через наш сервер (via), 2 — отдельным ключом напрямую (direct)"
-                local m; ask m "  Режим [${mode:-via}]: "
-                local nmode="${mode:-via}"
-                [ "$m" = 1 ] && nmode=via
-                [ "$m" = 2 ] && nmode=direct
+                echo "  Протокол маршрута: vless / vlessx / ss / trojan"
+                local np; ask np "  Протокол [${proto:-vless}]: "; np="${np:-${proto:-vless}}"
                 echo "  Тип: 1 — SOCKS5, 2 — HTTP"
                 local t; ask t "  Тип [${type:-socks5}]: "
                 local ntype="${type:-socks5}"
                 [ "$t" = 1 ] && ntype=socks5
                 [ "$t" = 2 ] && ntype=http
-                local nh np nl npw
+                local nh npp nl npw
                 ask nh "  Хост прокси: "; nh="${nh:-$phost}"
-                ask np "  Порт прокси: "; np="${np:-$pport}"
+                ask npp "  Порт прокси: "; npp="${npp:-$pport}"
                 ask nl "  Логин (Enter — без логина): "; nl="${nl:-$login}"
                 ask npw "  Пароль (Enter — оставить прежний, '-' — стереть): "
-                if [ -z "$nh" ] || [ -z "$np" ]; then
+                if [ -z "$nh" ] || [ -z "$npp" ]; then
                     echo "  ❌ Хост и порт обязательны."
                 else
                     # Пароль — через окружение, а не аргументом (P-196).
-                    HY2M_PROXY_PASS="$npw" net_proxy_set "$user" "$host" "$nmode" "$ntype" "$nh" "$np" "$nl" 1
+                    HY2M_PROXY_PASS="$npw" net_proxy_set "$user" "$host" via "$ntype" "$nh" "$npp" "$nl" 1 "$np"
                     case $? in
                         0) echo "  ✅ Прокси сохранён." ; _net_profile_refresh "$user" ;;
                         2) echo "  ❌ Приватный/локальный адрес прокси запрещён." ;;
+                        3) echo "  ❌ У сервера нет такого Xray-протокола." ;;
                         *) echo "  ❌ Не удалось сохранить (проверьте адрес и порт)." ;;
                     esac
                 fi
@@ -158,7 +157,7 @@ _net_proxy_menu() {   # user host
                 else
                     en=$(printf '%s' "$row" | cut -d'|' -f9)
                     if [ "$en" = 1 ]; then en=0; else en=1; fi
-                    HY2M_PROXY_PASS="" net_proxy_set "$user" "$host" "$mode" "$type" "$phost" "$pport" "$login" "$en"
+                    HY2M_PROXY_PASS="" net_proxy_set "$user" "$host" via "$type" "$phost" "$pport" "$login" "$en" "$proto"
                     echo "  $([ "$en" = 1 ] && echo '💚 Включён' || echo '⚪ Выключен')."
                     _net_profile_refresh "$user"
                 fi
@@ -169,6 +168,76 @@ _net_proxy_menu() {   # user host
                     net_proxy_del "$user" "$host"
                     echo "  ✅ Удалён."
                     _net_profile_refresh "$user"
+                fi
+                pause ;;
+            ""|0) return ;;
+        esac
+    done
+}
+
+_net_direct_proxy_menu() {   # user
+    local user="$1" _u id type phost pport login pass en pos _ts c y
+    while true; do
+        clear
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        echo "  🌐 Прямые прокси (без сервера)"
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        echo "  Такой прокси — отдельный ключ подписки. Наш сервер в маршруте не участвует."
+        echo "  Разумный максимум: $NET_PROXY_DIRECT_MAX."
+        echo ""
+        local n=0
+        while IFS='|' read -r _u id type phost pport login pass en pos _ts; do
+            [ "$_u" = "$user" ] || continue
+            [ -n "$phost" ] || continue
+            n=$((n + 1))
+            printf '  %2d. %-5s %s:%s  %s\n' "$n" "$type" "$phost" "$pport" "$([ "$en" = 1 ] && echo '💚' || echo '⚪')"
+        done < <(net_proxy_direct_rows "$user")
+        [ "$n" -eq 0 ] && echo "  Пока пусто."
+        echo ""
+        echo "  1. ➕ Добавить"
+        echo "  2. 🔌 Включить / выключить"
+        echo "  3. 🗑  Удалить"
+        echo "  0. ↩  Назад"
+        echo ""
+        ask c "  Выберите: "
+        case "$c" in
+            1)
+                local t nh npp nl npw; echo "  Тип: 1 — SOCKS5, 2 — HTTP"
+                ask t "  Тип [socks5]: "; local ntype=socks5; [ "$t" = 2 ] && ntype=http
+                ask nh "  Хост: "; ask npp "  Порт: "
+                ask nl "  Логин (Enter — без логина): "
+                ask npw "  Пароль (Enter — без пароля): "
+                if [ -z "$nh" ] || [ -z "$npp" ]; then
+                    echo "  ❌ Хост и порт обязательны."
+                else
+                    HY2M_PROXY_PASS="$npw" net_proxy_direct_set "$user" "" "$ntype" "$nh" "$npp" "$nl" 1 0 >/dev/null
+                    case $? in
+                        0) echo "  ✅ Добавлен." ; _net_profile_refresh "$user" ;;
+                        2) echo "  ❌ Приватный адрес запрещён." ;;
+                        4) echo "  ❌ Достигнут максимум ($NET_PROXY_DIRECT_MAX)." ;;
+                        *) echo "  ❌ Не удалось сохранить." ;;
+                    esac
+                fi
+                pause ;;
+            2)
+                local num=0; ask num "  Номер: "
+                local rows; rows=$(net_proxy_direct_rows "$user" | awk -F'|' '$4!=""')
+                local pick; pick=$(printf '%s\n' "$rows" | sed -n "${num}p")
+                if [ -n "$pick" ]; then
+                    IFS='|' read -r _u id type phost pport login pass en pos _ts <<< "$pick"
+                    [ "$en" = 1 ] && en=0 || en=1
+                    HY2M_PROXY_PASS="" net_proxy_direct_set "$user" "$id" "$type" "$phost" "$pport" "$login" "$en" "$pos" >/dev/null
+                    _net_profile_refresh "$user"
+                fi
+                pause ;;
+            3)
+                local num=0; ask num "  Номер: "
+                local rows; rows=$(net_proxy_direct_rows "$user" | awk -F'|' '$4!=""')
+                local pick; pick=$(printf '%s\n' "$rows" | sed -n "${num}p")
+                if [ -n "$pick" ]; then
+                    id=$(printf '%s' "$pick" | cut -d'|' -f2)
+                    ask y "  Удалить? (y)es/(N)o: "
+                    is_yes "$y" && { net_proxy_direct_del "$user" "$id"; _net_profile_refresh "$user"; }
                 fi
                 pause ;;
             ""|0) return ;;
@@ -213,7 +282,8 @@ net_profile_menu() {   # user
         echo "  <номер> — включить/выключить сервер"
         echo "  p <номер> — протоколы (что видит клиент)"
         echo "  l <номер> — разрешённые протоколы (админ)"
-        echo "  x <номер> — свой прокси человека"
+        echo "  x <номер> — свой прокси человека (через протокол сервера)"
+        echo "  d — прямые прокси без сервера"
         echo "  b <номер> — заблокировать сервер   g <номер> — выдать сверх правил"
         echo "  a <номер> — вернуть правило сервера"
         echo "  s — число слотов  0 — назад"
@@ -222,6 +292,7 @@ net_profile_menu() {   # user
         ask act "  Действие: "
         case "$act" in
             ""|0) return ;;
+            d|D) _net_direct_proxy_menu "$user"; continue ;;
             s|S)
                 echo "  Сейчас: $used из $total. По умолчанию $NET_SLOTS_DEFAULT, максимум $((NET_SLOTS_DEFAULT + NET_SLOTS_MAX))."
                 local n; ask n "  Новое число слотов [$total]: "; n="${n:-$total}"

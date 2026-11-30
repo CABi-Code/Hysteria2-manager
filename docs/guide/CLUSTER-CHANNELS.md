@@ -82,7 +82,7 @@ publish_* ──> $WEBROOT/cluster/<раздел>
 Полный список — `CLUSTER_SYNC_SECTIONS` в `lib/cluster.sh`, назначение каждого
 раздела — в [CLUSTER-SCOPE.md](CLUSTER-SCOPE.md). Разделы делятся на три вида:
 
-* **Состояние** (`state`, `expiry`, `userlimits`, `freeplan`, `netaccess`, `netprofile`, `netslots`, `netproxy`, `abuse`, `tgbind`) —
+* **Состояние** (`state`, `expiry`, `userlimits`, `freeplan`, `netaccess`, `netprofile`, `netslots`, `netproxy`, `netproxydirect`, `netorder`, `abuse`, `tgbind`) —
   сливается LWW по метке времени.
 * **Объявления** (`erase`, `pwreset`, `ipforget`, `updatereq`) — «я это сделал,
   сделайте у себя». Не сливаются: получатель решает сам и своё решение не

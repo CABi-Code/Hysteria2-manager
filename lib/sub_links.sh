@@ -125,7 +125,7 @@ sub_network_filter() {   # user
     if declare -F net_filter_links >/dev/null 2>&1; then
         net_filter_links "$1"
     else
-        awk -F'\t' 'NF>=2{print $2}'
+        awk -F'\t' 'NF>=2{print $2}' | sub_order_links
     fi
 }
 
@@ -184,7 +184,7 @@ build_user_all_links() {
           sub(/\/.*/,"",s)          # оставить user:pass@host:port
           n=split(s,p,"@"); hp=p[n] # host:port = после ПОСЛЕДНЕГО @
           if (!seen[hp]++) print $0
-        }' | sub_order_links | sub_prefer_sort "$user"
+        }' | sub_prefer_sort "$user"
 }
 
 # Токен подписки юзера (создаёт при отсутствии). Высокоэнтропийный — он и есть
@@ -565,7 +565,7 @@ regen_user_subscription() {   # user [ip port obfs sni]
                   sub(/\/.*/,"",s)          # убрать путь/квери/фрагмент -> user:pass@host:port
                   n=split(s,p,"@"); hp=p[n]  # host:port = после ПОСЛЕДНЕГО @ (пароль может содержать @)
                   if (!seen[hp]++) print $0
-                }' | sub_order_links | sub_prefer_sort "$user"
+                }' | sub_prefer_sort "$user"
         )
     fi
     # ВАЖНО: пишем подписку под ВСЕ токены юзера (наш + токены пиров). Так
@@ -631,10 +631,12 @@ _subs_inputs_changed() {
              cat "$USERS_DB" "$DISABLED_FILE" "$NODE_CONF" "${PROTO_CONF:-/dev/null}" \
                  "$SUBTOKENS_DB" "$CLUSTER_STATE_FILE" "$DEMOS_DB" \
                  "$USERLIMITS_FILE" "$NETACCESS_FILE" "$NETPROFILE_FILE" \
-                 "$NETSLOTS_FILE" "$NETPROXY_FILE" "$SERVER_ACCESS_FILE" 2>/dev/null
+                 "$NETSLOTS_FILE" "$NETPROXY_FILE" "$NETPROXY_DIRECT_FILE" \
+                 "$NETORDER_FILE" "$SERVER_ACCESS_FILE" 2>/dev/null
              cat "$PEERS_DIR"/*.manifest "$PEERS_DIR"/*.subtokens 2>/dev/null
              cat "$PEERS_DIR"/*.netaccess "$PEERS_DIR"/*.netprofile \
                  "$PEERS_DIR"/*.netslots "$PEERS_DIR"/*.netproxy \
+                 "$PEERS_DIR"/*.netproxydirect "$PEERS_DIR"/*.netorder \
                  "$PEERS_DIR"/*.serveraccess 2>/dev/null
            } | md5sum 2>/dev/null | cut -d' ' -f1 )
     [ -n "$sig" ] || return 0                  # не смогли посчитать — не рискуем

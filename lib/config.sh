@@ -217,7 +217,9 @@ USERLIMITS_TS_FILE="$DATA_DIR/userlimits_ts.dat"
 NETACCESS_FILE="$DATA_DIR/netaccess.dat"       # user|host|mode|protocols|ts (админ)
 NETPROFILE_FILE="$DATA_DIR/netprofile.dat"     # user|host|enabled|protocols|ts (клиент)
 NETSLOTS_FILE="$DATA_DIR/netslots.dat"         # user|slots|ts
-NETPROXY_FILE="$DATA_DIR/netproxy.dat"         # user|host|mode|type|host|port|login|pass|enabled|ts
+NETPROXY_FILE="$DATA_DIR/netproxy.dat"         # user|host|mode|type|host|port|login|pass|enabled|ts[|proto]
+NETPROXY_DIRECT_FILE="$DATA_DIR/netproxy_direct.dat" # user|id|type|host|port|login|pass|enabled|pos|ts
+NETORDER_FILE="$DATA_DIR/netorder.dat"         # user|host|pos|ts — порядок серверов в подписке
 SERVER_ACCESS_FILE="$DATA_DIR/server_access.dat" # all|limited|none|ts
 # Снимок для скрипта аутентификации: «user|hardcheck|pool_cap|node_cap|cluster_others».
 # Обновляется менеджером (cron --online-sync и после правок). Скрипт auth читает

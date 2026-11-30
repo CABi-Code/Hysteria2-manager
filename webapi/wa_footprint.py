@@ -65,6 +65,8 @@ KNOWN = {
     "netaccess.dat": ("Что админ разрешил в сетевом профиле", True),
     "netprofile.dat": ("Какие серверы и протоколы человек выбрал сам", True),
     "netproxy.dat": ("Свои прокси человека (адрес, логин и пароль)", True),
+    "netproxy_direct.dat": ("Прямые прокси человека (адрес, логин и пароль)", True),
+    "netorder.dat": ("Порядок серверов в сетевом профиле", True),
     "server_access.dat": ("Доступность этого сервера в профилях", True),
     "device_kick.dat": ("Когда последний раз срабатывал лимит устройств", True),
     "userlimits_ts.dat": ("Когда лимиты меняли", True),
@@ -286,6 +288,7 @@ def footprint(user):
                        ("userlimits.dat", "лимиты"), ("userlimits_ts.dat", None),
                        ("netslots.dat", "слоты серверов"), ("netprofile.dat", "сетевой профиль"),
                        ("netaccess.dat", "разрешения профиля"), ("netproxy.dat", "свой прокси"),
+                       ("netproxy_direct.dat", "прямой прокси"), ("netorder.dat", "порядок серверов"),
                        ("authlimits.dat", None), ("cluster_users", None),
                        ("notify_state.dat", "когда напоминали о сроке")):
         add(name, _row_field(data_path(name), user, 0) is not None, note)

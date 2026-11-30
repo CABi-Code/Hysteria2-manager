@@ -826,7 +826,7 @@ cluster_join() {   # token
 }
 
 # Метки разделов данных для подробного лога синхронизации. Порядок = порядок опроса.
-CLUSTER_SYNC_SECTIONS="manifest subtokens roster state erase pwreset ipforget nodeinfo freeplan freeplanoff ips expiry settings userlimits serveraccess netaccess netprofile netslots netproxy subips abuse tgbind version protocols updatereq demos netday health"
+CLUSTER_SYNC_SECTIONS="manifest subtokens roster state erase pwreset ipforget nodeinfo freeplan freeplanoff ips expiry settings userlimits serveraccess netaccess netprofile netslots netproxy netproxydirect netorder subips abuse tgbind version protocols updatereq demos netday health"
 _section_label() {
     case "$1" in
         manifest)   echo "ключи" ;;
@@ -845,6 +845,8 @@ _section_label() {
         netprofile) echo "сетевой профиль (выбор)" ;;
         netslots)   echo "слоты серверов" ;;
         netproxy)   echo "свои прокси пользователей" ;;
+        netproxydirect) echo "прямые прокси пользователей" ;;
+        netorder)   echo "порядок серверов в профиле" ;;
         ips)        echo "IP-адреса" ;;
         expiry)     echo "сроки действия" ;;
         settings)   echo "настройки/лимиты" ;;
@@ -911,6 +913,8 @@ cluster_sync() {
     publish_cluster_netprofile
     publish_cluster_netslots
     publish_cluster_netproxy
+    publish_cluster_netproxydirect
+    publish_cluster_netorder
     publish_cluster_updatereq
     publish_cluster_removed
 
@@ -1006,6 +1010,8 @@ cluster_sync() {
     cluster_apply_netprofile # выбор клиента
     cluster_apply_netslots   # число слотов серверов
     cluster_apply_netproxy   # свои прокси пользователей
+    cluster_apply_netproxydirect # прямые прокси
+    cluster_apply_netorder   # порядок серверов
     net_enforce_all_slots    # уложить выбор в доступные слоты
     [ "${CLUSTER_NET_CHANGED:-0}" = 1 ] && { declare -F proto_sync_users >/dev/null && proto_sync_users >/dev/null 2>&1 || true; }
     abuse_apply              # подтянуть состояние анти-абуза (балл/окно авто-HC)
@@ -1728,6 +1734,8 @@ publish_cluster_netaccess()  { _cluster_publish_netfile "$NETACCESS_FILE" netacc
 publish_cluster_netprofile() { _cluster_publish_netfile "$NETPROFILE_FILE" netprofile; }
 publish_cluster_netslots()   { _cluster_publish_netfile "$NETSLOTS_FILE" netslots; }
 publish_cluster_netproxy()   { _cluster_publish_netfile "$NETPROXY_FILE" netproxy; }
+publish_cluster_netproxydirect() { _cluster_publish_netfile "$NETPROXY_DIRECT_FILE" netproxydirect; }
+publish_cluster_netorder()   { _cluster_publish_netfile "$NETORDER_FILE" netorder; }
 
 # LWW по пользователю+серверу. Возвращает 0, если что-то изменилось.
 _cluster_apply_netrows() {   # файл раздел awk-скрипт -> 0/1
@@ -1793,6 +1801,31 @@ cluster_apply_netproxy() {
         && ($9=="0"||$9=="1") && $10 ~ /^[0-9]+$/ {
             k=$1"|"$2
             if (($10+0) > (ts[k]+0)) { ts[k]=$10+0; row[k]=$0 }
+        }
+        END { for (k in row) print row[k] }'
+    then CLUSTER_NET_CHANGED=1; fi
+}
+
+cluster_apply_netproxydirect() {
+    sub_enabled || return 0
+    if _cluster_apply_netrows "$NETPROXY_DIRECT_FILE" netproxydirect '
+        NF>=10 && $1 ~ /^[A-Za-z0-9_-]+$/ && $2 ~ /^[A-Za-z0-9_-]+$/ \
+        && ($3=="socks5"||$3=="http") && ($8=="0"||$8=="1") \
+        && $9 ~ /^[0-9]+$/ && $10 ~ /^[0-9]+$/ {
+            k=$1"|"$2
+            if (($10+0) > (ts[k]+0)) { ts[k]=$10+0; row[k]=$0 }
+        }
+        END { for (k in row) print row[k] }'
+    then CLUSTER_NET_CHANGED=1; fi
+}
+
+cluster_apply_netorder() {
+    sub_enabled || return 0
+    if _cluster_apply_netrows "$NETORDER_FILE" netorder '
+        NF>=4 && $1 ~ /^[A-Za-z0-9_-]+$/ && $2 ~ /^[A-Za-z0-9._-]+$/ \
+        && $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ {
+            k=$1"|"$2
+            if (($4+0) > (ts[k]+0)) { ts[k]=$4+0; row[k]=$0 }
         }
         END { for (k in row) print row[k] }'
     then CLUSTER_NET_CHANGED=1; fi
@@ -1945,7 +1978,7 @@ cluster_online_sync() {
         # Одним заходом (peer_pull): статистика — недоступен значит ноль, на
         # старом не залипаем; лимиты, анти-абуз и демо пустой ответ НЕ затирает
         # (устаревшая шкала лучше пропавшей); манифест — только ради {online}.
-        peer_pull "$host" "$name" "stats userlimits netaccess netprofile netslots netproxy serveraccess abuse demos health removed${need_online:+ manifest}" 8 stats &
+        peer_pull "$host" "$name" "stats userlimits netaccess netprofile netslots netproxy netproxydirect netorder serveraccess abuse demos health removed${need_online:+ manifest}" 8 stats &
     done < <(cluster_peers)
     wait
 
@@ -1960,6 +1993,8 @@ cluster_online_sync() {
     cluster_apply_netprofile
     cluster_apply_netslots
     cluster_apply_netproxy
+    cluster_apply_netproxydirect
+    cluster_apply_netorder
     net_enforce_all_slots
     if [ "${CLUSTER_NET_CHANGED:-0}" = 1 ]; then
         CLUSTER_NET_CHANGED=0

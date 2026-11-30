@@ -309,10 +309,11 @@ curl -X POST -H "$H" -H 'Content-Type: application/json' \
 Полное устройство — [NETWORK-PROFILE.md](NETWORK-PROFILE.md).
 
 `GET /v1/users/{name}/network` (scope: read) отдаёт серверы, политику каждого,
-протоколы и слоты. `selected` — выбор человека, `available` — можно ли включить
-(сервер `none` без `grant` включить нельзя). `reason` — машинный код
-(`slot_limit`, `not_available`, `blocked`). Пароль прокси наружу **не** отдаётся,
-только `has_password`.
+протоколы и слоты в порядке подписки. `selected` — выбор человека, `available` —
+можно ли включить (сервер `none` без `grant` включить нельзя). `reason` —
+машинный код (`slot_limit`, `not_available`, `blocked`). `protocols[].proxy` —
+via-прокси, привязанный к этому протоколу; `proxies[]` — прямые прокси без
+сервера. Пароль прокси наружу **не** отдаётся, только `has_password`.
 
 ```json
 {"ok":true,"data":{
@@ -325,6 +326,9 @@ curl -X POST -H "$H" -H 'Content-Type: application/json' \
               "proxy":{"enabled":true,"mode":"via","type":"socks5",
                        "host":"proxy.example.net","port":1080,
                        "login":"u","has_password":true}}],
+  "proxies":[{"kind":"direct","id":"pd1a2b3c4d5e","type":"http",
+              "host":"proxy2.example.net","port":8080,"login":"",
+              "has_password":false,"enabled":true,"pos":1}],
   "expiry":"2026-12-27","days_left":27,"unlimited":false}}
 ```
 
@@ -332,9 +336,12 @@ curl -X POST -H "$H" -H 'Content-Type: application/json' \
 |---|---|---|
 | `POST /v1/users/{name}/network/server` | `{host, enabled}` | включить/выключить сервер; при нехватке слота — `409 server_slot_limit` |
 | `POST /v1/users/{name}/network/protocols` | `{host, protocols:["hy2","vless"]}` | оставить только эти протоколы; пустой список = сервер выключен |
-| `POST /v1/users/{name}/network/proxy` | `{host, mode:"via\|direct", type:"socks5\|http", proxy_host, proxy_port, login?, password?, enabled}` | сохранить прокси; пустой `password` = не менять прежний |
-| `DELETE /v1/users/{name}/network/proxy/{host}` | — | удалить прокси (надгробие для кластера) |
-| `POST /v1/users/{name}/server-slots` | `{slots}` | поставить число слотов; цену считает надстройка, менеджер только применяет |
+| `POST /v1/users/{name}/network/order` | `{servers:[…], proxies:[…]}` | порядок серверов и прямых прокси в подписке |
+| `POST /v1/users/{name}/network/proxy` | `{host, protocol:"vless\|vlessx\|ss\|trojan", mode:"via", type:"socks5\|http", proxy_host, proxy_port, login?, password?, enabled}` | сохранить via-прокси под протоколом; пустой `password` = не менять прежний |
+| `DELETE /v1/users/{name}/network/proxy/{host}` | — | удалить via-прокси (надгробие для кластера) |
+| `POST /v1/users/{name}/network/proxies` | `{id?, type, proxy_host, proxy_port, login?, password?, enabled, pos?}` | прямой прокси без сервера, до 100 |
+| `DELETE /v1/users/{name}/network/proxies/{id}` | — | удалить прямой прокси |
+| `POST /v1/users/{name}/server-slots` | `{slots}` | поставить число мест; цену считает надстройка, менеджер только применяет |
 
 Ошибки: `404 user_not_found`, `409 server_slot_limit` (мест нет),
 `409 private_proxy` (адрес ведёт во внутреннюю сеть), `400 invalid_*`.
