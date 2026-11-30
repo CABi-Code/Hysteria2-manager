@@ -80,6 +80,44 @@ freeplan_limits_line() {
 FREE_WEEK_SEC=604800     # 7 суток
 FREE_MONTH_SEC=2592000   # 30 суток
 
+# ---------- выключенный бесплатный тариф ----------
+# Бесплатный тариф — ОПЦИЯ, а не замена платному. Юзеру с бессрочным доступом
+# (срок не задан, «-1» в менеджере) она не положена вовсе: раньше такая строка
+# приходила из кэша соседей, freeplan_tick снимал её, публиковал пустой файл,
+# соседи привозили её обратно — и человек каждый цикл получал «платный доступ
+# закончился» заново. Поэтому у отказа есть собственная кластерная метка
+# «user|ts»: пока она стоит, freeplan_enter не срабатывает ни на одной ноде,
+# а строки freeplan для этого юзера выбрасываются при слиянии.
+# Снять метку может только админ кнопкой «Включить бесплатный тариф».
+FREEPLAN_OFF_FILE="${FREEPLAN_OFF_FILE:-$DATA_DIR/freeplan_off.dat}"
+
+freeplan_off_row() { awk -F'|' -v u="$1" '$1==u{print; exit}' "$FREEPLAN_OFF_FILE" 2>/dev/null; }
+freeplan_off_has() { [ -n "$(freeplan_off_row "$1")" ]; }
+freeplan_off_ts()  { local t; t=$(freeplan_off_row "$1" | cut -d'|' -f2); [[ "$t" =~ ^[0-9]+$ ]] && echo "$t" || echo 0; }
+
+freeplan_off_set() {   # user [quiet]
+    local user="$1" ts
+    mkdir -p "$DATA_DIR"; touch "$FREEPLAN_OFF_FILE"
+    ts=$(date +%s)
+    sed -i "/^${user}|/d" "$FREEPLAN_OFF_FILE" 2>/dev/null
+    printf '%s|%s\n' "$user" "$ts" >> "$FREEPLAN_OFF_FILE"
+    chmod 600 "$FREEPLAN_OFF_FILE" 2>/dev/null
+    freeplan_remove "$user"
+    # Журнал отправленного чистим: если опцию когда-нибудь включат обратно,
+    # «перевод на бесплатный» должен прозвучать заново, а не считаться старым.
+    [ -f "$FREEPLAN_NOTIFIED_FILE" ] && sed -i "/^${user}|/d" "$FREEPLAN_NOTIFIED_FILE" 2>/dev/null
+    if [ "${2:-}" != quiet ] && declare -F publish_cluster_freeplan >/dev/null; then
+        publish_cluster_freeplan
+    fi
+    return 0
+}
+
+freeplan_off_clear() {   # user
+    [ -f "$FREEPLAN_OFF_FILE" ] || return 0
+    sed -i "/^${1}|/d" "$FREEPLAN_OFF_FILE" 2>/dev/null
+    declare -F publish_cluster_freeplan >/dev/null && publish_cluster_freeplan
+}
+
 # ---------- состояние ----------
 
 freeplan_row()  { awk -F'|' -v u="$1" '$1==u{print; exit}' "$FREEPLAN_FILE" 2>/dev/null; }
@@ -104,6 +142,10 @@ freeplan_remove() {
 # не идут (pending) — они стартуют с первого выхода в онлайн (start=online).
 freeplan_enter() {   # user [quiet]
     free_enabled || return 1
+    # Бесплатный тариф выключен вручную или у юзера бессрочный доступ —
+    # опция не положена. Проверка ДО freeplan_has: иначе строка, приехавшая
+    # из кэша соседа, снова считалась бы рабочей.
+    freeplan_off_has "$1" && return 1
     freeplan_has "$1" && return 0          # уже на free — идемпотентно
     freeplan_set "$1" pending 0 0 0 0 0 0
     # quiet — юзер включил тариф сам кнопкой в кабинете: он видит результат на
@@ -121,6 +163,7 @@ freeplan_enter() {   # user [quiet]
 freeplan_activate() {   # user -> 0 ок · 1 нельзя · 3 подписка активна
     local user="$1" exp
     free_enabled || return 1
+    freeplan_off_has "$user" && return 1   # опция выключена админом
     db_user_exists "$user" || is_user_disabled "$user" || return 1
     exp=$(get_user_expiry "$user")
     # Оплаченный срок ещё идёт — перебивать его бесплатным нельзя (та же
@@ -217,11 +260,34 @@ freeplan_release_paid() {
     return 0
 }
 
+# Строка бесплатного тарифа у юзера БЕЗ срока — это бессрочный доступ,
+# которому опция не положена. Убираем и ставим кластерную метку «выключено»,
+# иначе соседи привезут строку обратно и уведомление уйдёт по кругу.
+# Без гейта free_enabled: чистка кластерного файла — обязанность каждой ноды.
+freeplan_drop_unlimited() {
+    [ -s "$FREEPLAN_FILE" ] || return 0
+    local -a drop=()
+    local user _rest
+    while IFS='|' read -r user _rest; do
+        [ -n "$user" ] || continue
+        [[ "$user" =~ ^[a-zA-Z0-9_-]+$ ]] || continue
+        [ -n "$(get_user_expiry "$user")" ] && continue
+        drop+=("$user")
+    done < "$FREEPLAN_FILE"
+    [ ${#drop[@]} -gt 0 ] || return 0
+    for user in "${drop[@]}"; do
+        freeplan_off_set "$user" quiet
+    done
+    declare -F publish_cluster_freeplan >/dev/null && publish_cluster_freeplan
+    return 0
+}
+
 # ---------- прогон (раз в минуту из --online-sync) ----------
 
 freeplan_tick() {
     [ -s "$FREEPLAN_FILE" ] || return 0
     freeplan_release_paid          # уборка за оплатившими — без гейта, см. выше
+    freeplan_drop_unlimited        # бессрочный доступ — опция выключена навсегда
     free_enabled || return 0
     [ -s "$FREEPLAN_FILE" ] || return 0
     local now wk_lim mo_lim user state start wks wkb mos mob notif ts
@@ -232,6 +298,13 @@ freeplan_tick() {
     while IFS='|' read -r user state start wks wkb mos mob notif ts; do
         [ -n "$user" ] || continue
         [[ "$user" =~ ^[a-zA-Z0-9_-]+$ ]] || continue
+
+        # Опция выключена (бессрочный доступ или кнопка админа) — строки быть
+        # не должно, даже если её только что привезли из кэша соседа.
+        if freeplan_off_has "$user"; then
+            freeplan_remove "$user"
+            continue
+        fi
 
         # Снова оплатил — бесплатный тариф больше не при чём. Проверка общая с
         # check_expired_users (expiry_is_over): раньше здесь было своё сравнение,
@@ -367,6 +440,9 @@ freeplan_notify_sync() {
 
     while IFS='|' read -r user state start wks wkb mos mob notif ts; do
         [[ "$user" =~ ^[a-zA-Z0-9_-]+$ ]] || continue
+        # Выключенная опция не уведомляет ни о чём, даже если строка приехала
+        # из чужого кэша: иначе одно и то же «доступ закончился» уходит по кругу.
+        freeplan_off_has "$user" && continue
         win="$wks:$mos"
         if ! _freeplan_marked "$user" entered; then
             [ "$prime" = 1 ] || { declare -F bot_notify_free_entered >/dev/null 2>&1 && bot_notify_free_entered "$user"; }
@@ -412,31 +488,52 @@ freeplan_notify_sync() {
 
 publish_cluster_freeplan() {
     sub_enabled || return 0
-    mkdir -p "$WEBROOT/cluster"; touch "$FREEPLAN_FILE"
+    mkdir -p "$WEBROOT/cluster"; touch "$FREEPLAN_FILE" "$FREEPLAN_OFF_FILE"
     cp -f "$FREEPLAN_FILE" "$WEBROOT/cluster/freeplan" 2>/dev/null || : > "$WEBROOT/cluster/freeplan"
-    chmod 640 "$WEBROOT/cluster/freeplan" 2>/dev/null || true
+    cp -f "$FREEPLAN_OFF_FILE" "$WEBROOT/cluster/freeplanoff" 2>/dev/null || : > "$WEBROOT/cluster/freeplanoff"
+    chmod 640 "$WEBROOT/cluster/freeplan" "$WEBROOT/cluster/freeplanoff" 2>/dev/null || true
     secure_web_files
 }
 
 # Слить состояния с пиров: по каждому юзеру берём строку с наибольшим ts.
 # Все поля строки нодо-независимы (байты считаются по всему кластеру), поэтому
 # LWW корректен: у кого свежее решение — того и состояние.
+# Метка «опция выключена» сливается тем же LWW, но действует СИЛЬНЕЕ строки
+# freeplan: пока она есть, строки этого юзера выбрасываются. Без этого удаление
+# на одной ноде возвращалось из кэша соседей (P-131).
 cluster_apply_freeplan() {
     sub_enabled || return 0
     # БЕЗ проверки free_enabled: состояние бесплатного тарифа кластерное, а
     # тарифы у нод свои. Нода, где free=1 не настроен, всё равно обязана знать,
     # что юзер на бесплатном, — иначе check_expired_users отключит его у себя
     # (и пришлёт «автоотключение»), пока другие ноды считают его живым.
-    local merged
+    local merged offmerged
+    offmerged=$(
+        { [ -f "$FREEPLAN_OFF_FILE" ] && cat "$FREEPLAN_OFF_FILE"
+          [ -d "$PEERS_DIR" ] && cat "$PEERS_DIR"/*.freeplanoff 2>/dev/null; } \
+        | awk -F'|' 'NF>=2 && $1 ~ /^[a-zA-Z0-9_-]+$/ { if (($2+0) > (ts[$1]+0)) { ts[$1]=$2+0; row[$1]=$1"|"($2+0) } }
+                     END { for (u in row) print row[u] }'
+    )
+    if [ -n "$offmerged" ]; then
+        printf '%s\n' "$offmerged" > "$FREEPLAN_OFF_FILE"
+        chmod 600 "$FREEPLAN_OFF_FILE" 2>/dev/null
+    fi
+
     merged=$(
         { [ -f "$FREEPLAN_FILE" ] && cat "$FREEPLAN_FILE"
           [ -d "$PEERS_DIR" ] && cat "$PEERS_DIR"/*.freeplan 2>/dev/null; } \
-        | awk -F'|' 'NF>=9 && $1!="" { if (($9+0) > (ts[$1]+0)) { ts[$1]=$9; row[$1]=$0 } }
-                     END { for (u in row) print row[u] }'
+        | awk -F'|' -v off="$FREEPLAN_OFF_FILE" '
+            BEGIN { while ((getline l < off) > 0) { split(l, a, "|"); if (a[1] != "") disabled[a[1]]=1 } }
+            NF>=9 && $1!="" && !($1 in disabled) {
+                if (($9+0) > (ts[$1]+0)) { ts[$1]=$9+0; row[$1]=$0 }
+            }
+            END { for (u in row) print row[u] }'
     )
-    [ -n "$merged" ] || return 0
     printf '%s\n' "$merged" > "$FREEPLAN_FILE"
     publish_cluster_freeplan
+    # Бессрочный доступ, у которого строка всё-таки приехала, гасим сразу —
+    # иначе уведомление «платный доступ закончился» повторится на этом цикле.
+    freeplan_drop_unlimited
     # Переход мог сделать сосед — сообщение всё равно уходит отсюда, один раз.
     freeplan_notify_sync
 }

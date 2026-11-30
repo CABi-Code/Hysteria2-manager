@@ -113,6 +113,147 @@ subscription_diagnose() {
     echo "  ══════════════════════════════════════════════════════"
 }
 
+# ================================================================
+# ОБЩАЯ ДИАГНОСТИКА ноды: «почему не работает» при установке с нуля.
+#
+# Проверяет то, что подписка НЕ проверяет: живое состояние самого сервера,
+# доступность портов извне, сервис Hysteria, конфигурацию QUIC/обфускации,
+# файрвол, системные ресурсы (CPU/RAM/файловые дескрипторы), и внешнюю
+# связь. Помогает понять, почему ключ получен, но клиент не подключается.
+# ================================================================
+general_diagnose() {
+    local host myip ips
+    echo "  ══ Общая диагностика ноды «$(node_name)» ═════════════════════════════════"
+    host=$(node_host); myip=$(node_ip)
+    local alllocal; alllocal=$(list_local_ips | tr '\n' ' ')
+    echo "  Домен: ${host:-не задан}   ·   IP ноды: $myip   ·   Все IP: ${alllocal:-?}"
+    echo ""
+
+    # 1. Сервис Hysteria
+    echo "  ── Сервис Hysteria ──"
+    if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
+        echo "  💚 $SERVICE активен"
+    else
+        echo "  🔴 $SERVICE НЕ запущен — ключи не работают, пока не поднимете сервис."
+        echo "     systemctl start $SERVICE · journalctl -u $SERVICE -e"
+    fi
+    if systemctl is-enabled --quiet "$SERVICE" 2>/dev/null; then
+        echo "  💚 Автозапуск включён"
+    else
+        echo "  ⚪ Автозапуск выключен — после ребута Hysteria не поднимется."
+    fi
+
+    # 2. Порт и слушает ли Hysteria на нём
+    echo ""
+    echo "  ── Порт прослушивания ──"
+    local port; port=$(get_port)
+    local listen_raw; listen_raw=$(hy_listen_raw 2>/dev/null)
+    echo "  listen в config.yaml: ${listen_raw:-не задан}"
+    if [ -n "$listen_raw" ]; then
+        local ln lport
+        ln="${listen_raw##*:}"
+        lport="${listen_raw#*:}"
+        if [ "$ln" = "$lport" ]; then lport="$ln"; fi
+        if ss -lun 2>/dev/null | grep -q ":$lport "; then
+            echo "  💚 Порт $lport/UDP слушается"
+        else
+            echo "  🔴 Порт $lport/UDP НЕ слушается — Hysteria не слушает на нужном порту."
+        fi
+    fi
+
+    # 3. Доступность извне (тестовый пинг порта)
+    echo ""
+    echo "  ── Доступность извне ──"
+    for p in 80 443 $port; do
+        if port_listening "$p" "$myip" 2>/dev/null; then
+            echo "  💚 Порт $p/TCP открыт на $myip"
+        else
+            echo "  🔴 Порт $p/TCP закрыт на $myip (если не UDP/$port — можно игнорировать)"
+        fi
+    done
+    echo ""
+    if command -v dig >/dev/null 2>&1; then
+        local resolvers
+        resolvers="8.8.8.8 1.1.1.1 77.88.8.8"
+        for r in $resolvers; do
+            if timeout 3 dig +short @$r "$host" >/dev/null 2>&1; then
+                echo "  💚 DNS резолвит $host через $r"
+                break
+            fi
+        done || echo "  🔴 DNS резолвинг $host через публичные резолверы не работает"
+    fi
+
+    # 4. Конфигурация Hysteria (обфускация, маскарад, сертификат)
+    echo ""
+    echo "  ── Конфигурация Hysteria ──"
+    hy_obfs_on 2>/dev/null && echo "  💚 Обфускация salamander включена" || echo "  ⚠️  Обфускация выключена (ключи узнаваемы)"
+    rublock_enabled && echo "  💚 Блокировка РФ-сервисов включена" || echo "  ⚪ Блокировка РФ-сервисов выключена"
+    local cert; cert=$(hy_cert_path 2>/dev/null)
+    [ -n "$cert" ] && echo "  🔑 Сертификат: $cert $( [ -r "$cert" ] && echo '(читается)' || echo '(НЕ читается!)' )"
+    local bw_up bw_down icb
+    bw_up=$(bw_up_get 2>/dev/null); bw_down=$(bw_down_get 2>/dev/null); icb=$(icbw_get 2>/dev/null)
+    echo "  📊 Bandwidth: ↓${bw_down:-∞} ↑${bw_up:-∞} · режим перегрузки: $([ "$icb" = true ] && echo BBR || echo Brutal)"
+
+    # 5. QUIC-окна
+    echo ""
+    echo "  ── QUIC ──"
+    echo "     idle=$(quic_get maxIdleTimeout 2>/dev/null) · keepalive=$(quic_get keepAlivePeriod 2>/dev/null)"
+    echo "     stream=$(format_bytes "$(quic_get initStreamReceiveWindow 2>/dev/null)")/$(format_bytes "$(quic_get maxStreamReceiveWindow 2>/dev/null)")"
+    echo "     conn=$(format_bytes "$(quic_get initConnReceiveWindow 2>/dev/null)")/$(format_bytes "$(quic_get maxConnReceiveWindow 2>/dev/null)")"
+
+    # 6. Системные ресурсы
+    echo ""
+    echo "  ── Системные ресурсы ──"
+    local cpuload mem_free mem_total fd_max fd_used
+    cpuload=$(uptime 2>/dev/null | grep -oP 'load average: [\d.]+' | grep -oP '[\d.]+' | head -1 | cut -d. -f1)
+    [ -z "$cpuload" ] && cpuload=0
+    mem_total=$(awk '/MemTotal/{print $2}' /proc/meminfo 2>/dev/null)
+    mem_free=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null)
+    fd_max=$(sysctl -n fs.file-max 2>/dev/null || echo ?)
+    fd_used=$(find /proc/*/fd -type f 2>/dev/null | wc -l)
+    echo "  CPU load (1 мин): $cpuload   ·   RAM: $(( mem_free / 1024 )) MiB libres de $(( mem_total / 1024 )) MiB"
+    echo "  Дескрипторы файлов: $fd_used из $fd_max"
+    [ "$cpuload" -ge 4 ] 2>/dev/null && echo "  ⚠️  Высокая нагрузка CPU — возможно нехватка ядер для QUIC."
+
+    # 7. Файрвол
+    echo ""
+    echo "  ── Файрвол ──"
+    if command -v ufw >/dev/null 2>&1; then
+        echo "  UFW: $(ufw status 2>/dev/null | head -1 | awk '{print $2}')"
+        if ufw status numbered 2>/dev/null | grep -q "$port"; then
+            echo "  💚 Порт $port/UDP есть в правилах UFW"
+        else
+            echo "  ⚠️  Порт $port/UDP не найден в правилах UFW"
+        fi
+    fi
+
+    # 8. Сетевые лимиты ядра (QUIC/UDP)
+    echo ""
+    echo "  ── Сетевые лимиты ──"
+    local rmem_default rmem_max wmem_default wmem_max netdev_max_backlog
+    rmem_default=$(sysctl -n net.core.rmem_default 2>/dev/null)
+    rmem_max=$(sysctl -n net.core.rmem_max 2>/dev/null)
+    wmem_default=$(sysctl -n net.core.wmem_default 2>/dev/null)
+    wmem_max=$(sysctl -n net.core.wmem_max 2>/dev/null)
+    netdev_max_backlog=$(sysctl -n net.core.netdev_max_backlog 2>/dev/null)
+    echo "  rmem_default=$rmem_default rmem_max=$rmem_max"
+    echo "  wmem_default=$wmem_default wmem_max=$wmem_max"
+    echo "  netdev_max_backlog=$netdev_max_backlog"
+    [ "${rmem_max:-0}" -lt 7340032 ] 2>/dev/null && echo "  ⚠️  rmem_max маловат для QUIC — рекомендуется ≥ 7340032."
+    [ "${netdev_max_backlog:-0}" -lt 5000 ] 2>/dev/null && echo "  ⚠️  netdev_max_backlog маловат — рекомендуется ≥ 5000."
+
+    # 9. Подписка (кратко)
+    echo ""
+    echo "  ── Подписка ──"
+    if sub_enabled; then
+        echo "  💚 Подписка настроена, домен $host"
+    else
+        echo "  ⚪ Подписка не настроена (Настройки → Подписка → 1)"
+    fi
+    echo ""
+    echo "  ═══════════════════════════════════════════════════════════════════════════════"
+}
+
 # Диагностика КОНКРЕТНОГО профиля по кластеру: где есть, онлайн по нодам, токены,
 # срок, доступность пиров. Помогает понять, почему профиль где-то не работает.
 user_debug() {

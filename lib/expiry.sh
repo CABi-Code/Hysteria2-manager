@@ -120,12 +120,15 @@ check_expired_users() {
             # Настроен бесплатный тариф (free=1) — не отключаем, а переводим
             # на него: доступ продолжает работать в рамках лимитов трафика.
             # См. lib/freeplan.sh (idea 02).
+            # freeplan_enter возвращает 1, если опция выключена вручную или у
+            # юзера бессрочный доступ: тогда переводить некуда и надо идти
+            # дальше — отключать. Раньше continue стоял безусловно, и такой
+            # юзер с истёкшим сроком оставался с рабочим доступом.
             if declare -F freeplan_enter >/dev/null && free_enabled; then
-                if db_user_exists "$user"; then
-                    freeplan_enter "$user"
+                if db_user_exists "$user" && freeplan_enter "$user"; then
                     echo "🆓 Перевод на бесплатный тариф: $user (срок: $exp_date)"
+                    continue
                 fi
-                continue
             fi
             # Пользователь активен (есть в базе) и ещё не отключён — отключаем.
             # Применяется сразу (база + kick), рестарт Hysteria не нужен.

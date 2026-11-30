@@ -46,6 +46,7 @@ settings_menu() {
         echo "  5. 🌐 Подписка / Кластер (единая ссылка на все серверы)"
         echo "  6. 🤖 Telegram-бот (управление и продажа доступа)"
         echo "  7. 🔄 Получить синхронизацию (локально)"
+        echo "  d. 🩺 Общая диагностика ноды (почему не работает, проверить сервис/сеть/ресурсы)"
         local _upd; _upd=$(manager_update_available 2>/dev/null)
         if [ -n "$_upd" ]; then
             echo "  8. ⬆  Обновить менеджер  🔔 доступна v$_upd (у вас v$(manager_local_version))"
@@ -62,6 +63,10 @@ settings_menu() {
         ask choice "  Выберите: "
 
         case "$choice" in
+            d|D)
+                general_diagnose
+                pause
+                ;;
             1)
                 if systemctl is-enabled --quiet "$SERVICE" 2>/dev/null; then
                     if systemctl disable "$SERVICE" 2>/dev/null; then

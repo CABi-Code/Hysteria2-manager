@@ -406,7 +406,7 @@ cluster_post() {   # host path [timeout] -> stdout
 _peer_section_filter() {   # раздел ; stdin -> stdout
     local fs='|' col=1 max=64 empty=0 hash=0
     case "$1" in
-        state|erase|pwreset|ipforget|expiry|userlimits|abuse|freeplan|ips|roster) ;;
+        state|erase|pwreset|ipforget|expiry|userlimits|abuse|freeplan|freeplanoff|ips|roster) ;;
         removed)
             # «host|ts». Host — то же, что проходит cluster_add_peer: имя или
             # адрес без разделителей пути. Иначе tombstone стал бы способом
@@ -826,7 +826,7 @@ cluster_join() {   # token
 }
 
 # Метки разделов данных для подробного лога синхронизации. Порядок = порядок опроса.
-CLUSTER_SYNC_SECTIONS="manifest subtokens roster state erase pwreset ipforget nodeinfo freeplan ips expiry settings userlimits subips abuse tgbind version protocols updatereq demos netday health"
+CLUSTER_SYNC_SECTIONS="manifest subtokens roster state erase pwreset ipforget nodeinfo freeplan freeplanoff ips expiry settings userlimits subips abuse tgbind version protocols updatereq demos netday health"
 _section_label() {
     case "$1" in
         manifest)   echo "ключи" ;;
@@ -839,6 +839,7 @@ _section_label() {
         nodeinfo)   echo "метка узла" ;;
         netday)     echo "сеть за сутки" ;;
         freeplan)   echo "бесплатный тариф (квоты)" ;;
+        freeplanoff) echo "бесплатный тариф (выключен)" ;;
         ips)        echo "IP-адреса" ;;
         expiry)     echo "сроки действия" ;;
         settings)   echo "настройки/лимиты" ;;

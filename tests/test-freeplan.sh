@@ -32,6 +32,7 @@ is_user_disabled()    { [ "$DISABLED" = 1 ]; }
 disable_user()        { DISABLED=1; }
 enable_user()         { DISABLED=0; }
 sub_enabled()         { return 1; }   # без кластера — публикация не нужна
+secure_web_files()    { :; }
 # Сообщения выводит из состояния нода с демоном бота (freeplan_notify_sync).
 # Журнал уже есть — это не первый запуск, ничего не глушится.
 bot_running() { return 0; }
@@ -174,5 +175,39 @@ freeplan_set user4 active 100 100 0 100 0 0 100
 EXPIRY=$(date -d '5 days ago' +%Y-%m-%d)
 freeplan_tick
 freeplan_has user4 || fail "юзера с истёкшим сроком сняли с бесплатного тарифа"
+
+# --- бессрочный доступ (срок не задан) гасит бесплатный тариф навсегда ------
+# Регрессия: админ ставил «0 дней» (бессрочно), строка free оставалась в кэше
+# соседей, freeplan_tick снимал её и публиковал пустой файл, соседи привозили
+# обратно — и клиент каждый цикл получал «платный доступ закончился» заново.
+TARIFFS_CONF="$HY2M_DATA_DIR/tariffs.conf"     # снова нода с free=1
+EXPIRY=""
+freeplan_set user5 pending 0 0 0 0 0 0
+freeplan_tick
+freeplan_has user5 && fail "бессрочного юзера оставили на бесплатном тарифе"
+freeplan_off_has user5 || fail "бессрочному не поставили метку «бесплатный выключен»"
+EXPIRY=$(date -d '5 days ago' +%Y-%m-%d)
+freeplan_enter user5
+freeplan_has user5 && fail "freeplan_enter проигнорировал метку «выключен»"
+[ "$(freeplan_off_ts user5)" -gt 0 ] || fail "у метки нет ts"
+
+# Метка сильнее строки из кэша: даже если сосед прислал свежую строку, она
+# выбрасывается при слиянии.
+freeplan_set user5 active 100 100 0 100 0 0 "$(( $(date +%s) + 100 ))"
+sub_enabled() { return 0; }            # включить кластерное слияние
+cluster_apply_freeplan
+sub_enabled() { return 1; }
+freeplan_has user5 && fail "строка из кэша пережила метку «выключен»"
+
+# Обратное включение — только вручную, и тогда опция снова работает.
+freeplan_off_clear user5
+freeplan_enter user5
+freeplan_has user5 || fail "после снятия метки бесплатный тариф не включился"
+
+# Юзера с истёкшим (не пустым) сроком чистка не трогает.
+EXPIRY=$(date -d '5 days ago' +%Y-%m-%d)
+freeplan_set user6 pending 0 0 0 0 0 0
+freeplan_tick
+freeplan_has user6 || fail "чистка бессрочных сняла юзера с истёкшим сроком"
 
 echo "✅ freeplan: окна, лимиты, пороги и выход по оплате ок"

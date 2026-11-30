@@ -75,11 +75,45 @@ user_action_menu() {
                 else
                     echo "  Срок действия не установлен."
                 fi
-                ask new_days "  Срок в днях от сегодня (0 или 'нет' — снять): "
+                ask new_days "  Срок в днях от сегодня (-1 — бессрочно, 0 — окончить сейчас): "
                 local _changed=0
-                if [ "$new_days" = "нет" ] || [ "$new_days" = "0" ]; then
-                    remove_user_expiry "$user"; _changed=1
-                    echo "  ✅ Срок действия снят"
+                if [ "$new_days" = "-1" ] || [ "$new_days" = "нет" ]; then
+                    # Бессрочный доступ. Бесплатный тариф — опция для тех, у кого
+                    # срок кончился; бессрочному она не положена, поэтому гасим
+                    # её кластерной меткой, иначе она вернётся из кэша соседей
+                    # и будет присылать «доступ закончился» по кругу.
+                    remove_user_expiry "$user"
+                    declare -F freeplan_off_set >/dev/null 2>&1 && freeplan_off_set "$user" quiet
+                    _changed=1
+                    echo "  ✅ Срок снят — доступ бессрочный. Бесплатный тариф выключен."
+                elif [ "$new_days" = "0" ]; then
+                    # 0 — не «бессрочно», а «подписка окончена сегодня»: ставим
+                    # вчерашнюю дату, чтобы срок был уже истёкшим и бесплатный
+                    # тариф (если он не выключен) включился сразу, а не завтра.
+                    new_date=$(date -d 'yesterday' +%Y-%m-%d 2>/dev/null)
+                    if [ -n "$new_date" ]; then
+                        set_user_expiry "$user" "$new_date"; _changed=1
+                        echo "  ✅ Подписка окончена (срок: $new_date)."
+                        if declare -F free_enabled >/dev/null 2>&1 && free_enabled \
+                           && ! { declare -F freeplan_off_has >/dev/null && freeplan_off_has "$user"; }; then
+                            if freeplan_enter "$user"; then
+                                echo "  🆓 Включён бесплатный тариф."
+                            else
+                                disable_user "$user" silent >/dev/null 2>&1
+                                declare -F cstate_mark >/dev/null 2>&1 && cstate_mark "$user" disabled
+                                echo "  🔴 Бесплатный тариф не включился — доступ отключён."
+                            fi
+                        else
+                            # Опции нет (выключена или не настроена) — окончание
+                            # подписки значит отключение СЕЙЧАС, а не через
+                            # ближайший шестичасовой прогон check_expired_users.
+                            disable_user "$user" silent >/dev/null 2>&1
+                            declare -F cstate_mark >/dev/null 2>&1 && cstate_mark "$user" disabled
+                            echo "  🔴 Доступ отключён."
+                        fi
+                    else
+                        echo "  ❌ Не удалось вычислить дату"
+                    fi
                 elif [[ "$new_days" =~ ^[0-9]+$ ]]; then
                     new_date=$(days_to_date "$new_days")
                     if [ -n "$new_date" ]; then
@@ -89,7 +123,7 @@ user_action_menu() {
                         echo "  ❌ Не удалось вычислить дату"
                     fi
                 else
-                    echo "  ❌ Введите число дней"
+                    echo "  ❌ Введите число дней (-1, 0 или больше)"
                 fi
                 # Для кластерного юзера срок влияет на всю подписку — разносим сразу
                 # через ЕДИНУЮ синхронизацию (с логом по нодам).
@@ -314,6 +348,31 @@ user_action_menu() {
                 pause
                 need_clear=1
                 ;;
+            16)
+                if ! declare -F free_enabled >/dev/null 2>&1 || ! free_enabled; then
+                    echo "  ⚪ Бесплатный тариф не настроен (тариф с free=1)."
+                elif freeplan_off_has "$user"; then
+                    # Обратное включение — только вручную. Автоматически опция
+                    # больше не включится, пока эта метка стоит.
+                    freeplan_off_clear "$user"
+                    echo "  🆓 Бесплатный тариф снова разрешён."
+                    if ! expiry_is_over "$(get_user_expiry "$user")" 2>/dev/null; then
+                        echo "     Сейчас у него платный/бессрочный доступ — опция ждёт окончания срока."
+                    elif freeplan_enter "$user"; then
+                        echo "     Срок уже истёк — бесплатный тариф включён."
+                    fi
+                else
+                    local c
+                    ask c "  Отключить бесплатный тариф для «$user»? Он не включится сам. (y)es/(N)o: "
+                    if is_yes "$c"; then
+                        freeplan_off_set "$user"
+                        echo "  🚫 Бесплатный тариф отключён и больше не включится автоматически."
+                    fi
+                fi
+                sub_enabled && offer_sync
+                pause
+                need_clear=1
+                ;;
             0) return ;;
         esac
     done
@@ -444,6 +503,9 @@ _render_user_action() {
     else
         echo "  Срок действия: бессрочно (срок не задан)"
     fi
+    if declare -F freeplan_off_has >/dev/null 2>&1 && freeplan_off_has "$user"; then
+        echo "  Бесплатный тариф: ⚪ отключён (не включится сам)"
+    fi
 
     local _tgids
     _tgids=$(tg_user_chats "$user" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')
@@ -480,6 +542,13 @@ _render_user_action() {
     fi
     echo " 12. 🔢 Устройства и ссылки подписки"
     echo " 14. 📱 Привязать/отвязать Telegram (для веб-аппа и бота)"
+    if declare -F free_enabled >/dev/null 2>&1 && free_enabled; then
+        if declare -F freeplan_off_has >/dev/null 2>&1 && freeplan_off_has "$user"; then
+            echo " 16. 🆓 Включить бесплатный тариф (сейчас выключен)"
+        else
+            echo " 16. 🚫 Отключить бесплатный тариф"
+        fi
+    fi
     sub_enabled && echo " 13. 🔄 Получить синхронизацию (локально)"
     echo "  0. ↩  Назад"
     echo ""

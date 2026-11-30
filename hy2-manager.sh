@@ -135,6 +135,11 @@ if [ "$1" = "--rates-tick" ]; then
     exit 0
 fi
 
+if [ "$1" = "--general-diagnose" ]; then
+    general_diagnose
+    exit 0
+fi
+
 if [ "$1" = "--cluster-sync" ]; then
     cron_lock cluster-sync
     # Периодический обмен ключами с пирами + пересборка подписок (cron).
