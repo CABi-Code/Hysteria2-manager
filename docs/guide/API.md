@@ -126,8 +126,11 @@ Authorization: Bearer hyk_<40 символов>
 | `GET /v1/users/{name}/network` | сетевой профиль: серверы, протоколы, слоты, прокси (scope: read) | [API-USERS.md](API-USERS.md) |
 | `POST /v1/users/{name}/network/server` | включить/выключить сервер (scope: users) | [API-USERS.md](API-USERS.md) |
 | `POST /v1/users/{name}/network/protocols` | протоколы сервера (scope: users) | [API-USERS.md](API-USERS.md) |
-| `POST /v1/users/{name}/network/proxy` | свой прокси (scope: users) | [API-USERS.md](API-USERS.md) |
-| `DELETE /v1/users/{name}/network/proxy/{host}` | удалить свой прокси (scope: users) | [API-USERS.md](API-USERS.md) |
+| `POST /v1/users/{name}/network/order` | порядок серверов и прямых прокси (scope: users) | [API-USERS.md](API-USERS.md) |
+| `POST /v1/users/{name}/network/proxy` | via-прокси под протоколом (scope: users) | [API-USERS.md](API-USERS.md) |
+| `DELETE /v1/users/{name}/network/proxy/{host}` | удалить via-прокси (scope: users) | [API-USERS.md](API-USERS.md) |
+| `POST /v1/users/{name}/network/proxies` | прямой прокси без сервера (scope: users) | [API-USERS.md](API-USERS.md) |
+| `DELETE /v1/users/{name}/network/proxies/{id}` | удалить прямой прокси (scope: users) | [API-USERS.md](API-USERS.md) |
 | `POST /v1/users/{name}/server-slots` | число слотов серверов (scope: users) | [API-USERS.md](API-USERS.md) |
 | `POST /v1/demo` | выдать демо-профиль (scope: users) | [API-OTHER.md](API-OTHER.md) |
 | `GET /v1/demo/{name}` | состояние демо (scope: read) | [API-OTHER.md](API-OTHER.md) |

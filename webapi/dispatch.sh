@@ -332,8 +332,13 @@ case "$verb" in
         for _h in "$@"; do valid_server_host "$_h"; done
         db_user_exists "$_user" || is_user_disabled "$_user" || fail 2 user_not_found "пользователь не найден"
         take_lock
+        _before=$(net_selected_hosts "$_user" | sort | paste -sd, -)
         net_order_set "$_user" "$@" || fail 1 order_failed "не удалось сохранить порядок"
-        proto_sync_users >/dev/null 2>&1 || true
+        _after=$(net_selected_hosts "$_user" | sort | paste -sd, -)
+        # Порядок сам по себе не меняет состав клиентов Xray, если все
+        # выбранные серверы остались выбранными. Не гоняем тяжёлый
+        # proto_sync_users ради перестановки — иначе сохранение 20 секунд.
+        [ "$_before" = "$_after" ] || proto_sync_users >/dev/null 2>&1 || true
         regen_user_subscription "$_user" >/dev/null 2>&1 || true
         printf 'ordered=%s\n' "$#"
         ;;

@@ -261,9 +261,13 @@ _net_servers_raw() {
 # Все серверы кластера. С пользователем — в ЕГО порядке (netorder.dat), без —
 # в порядке кластера. Формат: host<TAB>name<TAB>policy<TAB>granted<TAB>admin_mode.
 net_servers() {
-    local user="${1:-}"
+    local user="${1:-}" pref="" prefhost=""
+    if [ -n "$user" ] && declare -F get_user_prefer >/dev/null 2>&1; then
+        pref=$(get_user_prefer "$user")
+        [ -n "$pref" ] && prefhost="${pref%%/*}"
+    fi
     if [ -n "$user" ] && [ -s "$NETORDER_FILE" ]; then
-        _net_servers_raw "$user" | awk -F'\t' -v u="$user" -v f="$NETORDER_FILE" '
+        _net_servers_raw "$user" | awk -F'\t' -v u="$user" -v f="$NETORDER_FILE" -v ph="$prefhost" '
             BEGIN {
                 while ((getline line < f) > 0) {
                     split(line, a, "|")
@@ -275,7 +279,7 @@ net_servers() {
                 n++
                 row[n] = $0
                 idx[n] = n
-                rank[n] = (($1 in pos) ? pos[$1] : 100000 + $6)
+                rank[n] = (($1 in pos) ? pos[$1] : ((ph != "" && $1 == ph) ? 0 : 100000 + $6))
             }
             END {
                 # Серверов единицы: сортировка вставками дешевле внешнего sort.
@@ -440,6 +444,15 @@ net_server_selected_raw() {   # user host
     [ "$policy" = all ] && return 0
     [ "$policy" = limited ] && return 0
     return 1
+}
+
+# Какие серверы реально попали в профиль — для сравнения «до/после» порядка.
+net_selected_hosts() {   # user
+    local user="$1" host _name _policy _granted _amode
+    while IFS=$'\t' read -r host _name _policy _granted _amode; do
+        [ -n "$host" ] || continue
+        net_server_selected "$user" "$host" && printf '%s\n' "$host"
+    done < <(net_servers "$user")
 }
 
 net_slots_used() {   # user — занято эффективно (не больше числа слотов)
