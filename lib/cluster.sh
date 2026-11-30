@@ -1738,8 +1738,12 @@ _cluster_apply_netrows() {   # файл раздел awk-скрипт -> 0/1
         | awk -F'|' "$script"
     )
     [ -n "$merged" ] || merged=""
-    printf '%s\n' "$merged" | grep -v '^$' > "${file}.tmp.$BASHPID" 2>/dev/null || : > "${file}.tmp.$BASHPID"
-    mv "${file}.tmp.$BASHPID" "$file"
+    # $$, а не BASHPID: красный путь уходит в подстановку процесса, и файл
+    # получал PID подоболочки, а mv искал PID родителя — в DATA_DIR копились
+    # пустые .tmp (на боевой ноде их набралось три десятка).
+    local _tmp="${file}.tmp.$$"
+    printf '%s\n' "$merged" | grep -v '^$' > "$_tmp" 2>/dev/null || : > "$_tmp"
+    mv -f "$_tmp" "$file"
     chmod 600 "$file" 2>/dev/null
     [ "$(md5sum < "$file" | cut -d' ' -f1)" != "$old" ]
 }
