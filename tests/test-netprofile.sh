@@ -71,6 +71,13 @@ net_proxy_direct_keys u | grep -q 'socks://' || fail "direct-прокси не �
 HY2M_PROXY_PASS=pass net_proxy_set u fin.test via socks5 93.184.216.34 1080 user 1 >/dev/null || fail "via не сохранён"
 net_proxy_direct_keys u | grep -q 'socks://' && fail "via-прокси попал в подписку отдельным ключом"
 
+# --- JSON-фрагмент Xray остаётся валидным даже с кавычкой в пароле ---
+HY2M_PROXY_PASS='p"x' net_proxy_set u fin.test via socks5 93.184.216.34 1080 'u"x' 1 >/dev/null || fail "прокси с кавычкой не сохранён"
+jq -e . >/dev/null <<<"{ \"outbounds\": [ {\"protocol\":\"freedom\",\"tag\":\"direct\"}$(net_proxy_xray_outbounds) ] }" \
+    || fail "JSON Xray с прокси сломан"
+jq -e . >/dev/null <<<"{ \"routing\": { \"rules\": [ $(net_proxy_xray_rules | sed 's/^,//') ] } }" \
+    || fail "JSON правил Xray с прокси сломан"
+
 # --- приватный прокси запрещён ---
 HY2M_PROXY_PASS=pass net_proxy_set u fin.test via socks5 127.0.0.1 1080 '' 1 >/dev/null 2>&1
 [ $? = 2 ] || fail "приватный адрес прокси принят"

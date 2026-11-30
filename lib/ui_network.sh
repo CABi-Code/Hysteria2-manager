@@ -279,9 +279,12 @@ net_server_access_menu() {
         echo ""
         local c; ask c "  Выберите: "
         case "$c" in
-            1) net_server_access_set all && echo "  ✅ Теперь сервер доступен всем." && publish_cluster_serveraccess ;;
-            2) net_server_access_set limited && echo "  ✅ Теперь сервер считается в слотах." && publish_cluster_serveraccess ;;
-            3) net_server_access_set none && echo "  ✅ Теперь сервер по умолчанию никому не доступен." && publish_cluster_serveraccess ;;
+            1) net_server_access_set all && echo "  ✅ Теперь сервер доступен всем."
+               net_enforce_all_slots; declare -F sub_refresh >/dev/null && sub_refresh ;;
+            2) net_server_access_set limited && echo "  ✅ Теперь сервер считается в слотах."
+               net_enforce_all_slots; declare -F sub_refresh >/dev/null && sub_refresh ;;
+            3) net_server_access_set none && echo "  ✅ Теперь сервер по умолчанию никому не доступен."
+               net_enforce_all_slots; declare -F sub_refresh >/dev/null && sub_refresh ;;
             ""|0) return ;;
             *) continue ;;
         esac

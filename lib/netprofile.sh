@@ -413,6 +413,7 @@ net_proxy_set() {   # user host mode type phost pport login [enabled]
     [ "$enabled" = 1 ] || enabled=0
     [ ${#login} -le 128 ] && [ ${#pass} -le 128 ] || return 1
     case "$login$pass" in *'|'*|*$'\n'*) return 1 ;; esac
+    printf '%s%s' "$login" "$pass" | grep -q '[[:cntrl:]]' && return 1
     if net_proxy_private_host "$phost"; then return 2; fi   # приватный адрес — запрещён
 
     old=$(net_proxy_row "$user" "$host")
@@ -475,7 +476,7 @@ net_proxy_direct_keys() {   # user
         tag="PROXY"
         if [ "$type" = http ]; then
             if [ -n "$login" ]; then
-                printf '%s\t%s\n' "$srv" "http://${login}:${pass}@${phost}:${pport}#${tag}"
+                printf '%s\t%s\n' "$srv" "http://$(_net_url_esc "$login"):$(_net_url_esc "$pass")@${phost}:${pport}#${tag}"
             else
                 printf '%s\t%s\n' "$srv" "http://${phost}:${pport}#${tag}"
             fi
@@ -573,6 +574,14 @@ net_server_can_share() {   # host
     [ -n "$p" ]
 }
 
+# JSON/URL-экранирование прокси: логин и пароль вводит человек, кавычка или
+# обратная косая черта в них ломала бы конфиг Xray (и роняла бы движок).
+_net_json_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+_net_url_esc() {
+    if declare -F _proto_urlenc >/dev/null 2>&1; then _proto_urlenc "$1"
+    else printf '%s' "$1" | jq -sRr @uri 2>/dev/null || printf '%s' "$1"; fi
+}
+
 # ---- применение «своего прокси» в конфиге Xray ----
 # Один outbound на пользователя (на этой ноде у него не больше одного via-прокси).
 # Тег детерминированный: пересборка конфига не плодит новые outbounds.
@@ -593,7 +602,7 @@ net_proxy_xray_outbounds() {
         if [ "$type" = http ]; then
             if [ -n "$login" ]; then
                 out+=$(printf ',{"protocol":"http","tag":"%s","settings":{"servers":[{"address":"%s","port":%s,"users":[{"user":"%s","pass":"%s"}]}]}}' \
-                    "$tag" "$phost" "$pport" "$login" "$pass")
+                    "$tag" "$phost" "$pport" "$(_net_json_esc "$login")" "$(_net_json_esc "$pass")")
             else
                 out+=$(printf ',{"protocol":"http","tag":"%s","settings":{"servers":[{"address":"%s","port":%s}]}}' \
                     "$tag" "$phost" "$pport")
@@ -601,7 +610,7 @@ net_proxy_xray_outbounds() {
         else
             if [ -n "$login" ]; then
                 out+=$(printf ',{"protocol":"socks","tag":"%s","settings":{"servers":[{"address":"%s","port":%s,"users":[{"user":"%s","pass":"%s"}]}]}}' \
-                    "$tag" "$phost" "$pport" "$login" "$pass")
+                    "$tag" "$phost" "$pport" "$(_net_json_esc "$login")" "$(_net_json_esc "$pass")")
             else
                 out+=$(printf ',{"protocol":"socks","tag":"%s","settings":{"servers":[{"address":"%s","port":%s}]}}' \
                     "$tag" "$phost" "$pport")
