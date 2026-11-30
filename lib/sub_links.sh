@@ -93,6 +93,16 @@ build_user_link() {
     # insecure не поддерживают (Happ и всё на свежем Xray-core), это и лечит.
     if declare -F proto_tls_trusted >/dev/null 2>&1 && proto_tls_trusted; then
         insec=""; sni=$(node_host 2>/dev/null || echo "$sni")
+    else
+        # Самоподписанный серт: вместо слепого insecure=1 отдаём отпечаток
+        # (pinSHA256). Клиент сверяет его с сервером и не принимает чужой серт;
+        # старые клиенты, которые параметр не знают, всё равно идут с insecure —
+        # поэтому он остаётся фолбэком, если отпечаток посчитать не удалось.
+        local _crt _pin
+        _crt=$(declare -F hy_cert_path >/dev/null 2>&1 && hy_cert_path || _proto_hy_cert 2>/dev/null)
+        if declare -F cert_pin_sha256 >/dev/null 2>&1 && [ -n "$_crt" ] && _pin=$(cert_pin_sha256 "$_crt"); then
+            insec="&pinSHA256=${_pin}"
+        fi
     fi
     # Явный SNI из карточки Hysteria сильнее вычисленного: админ мог выписать
     # серт на другое имя или поставить перед нодой фронт. Именно ЯВНЫЙ: пустое

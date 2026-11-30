@@ -405,6 +405,26 @@ CADDY_CERT_ROOT="${CADDY_CERT_ROOT:-/var/lib/caddy/.local/share/caddy/certificat
 TLS_TRUSTED_MARK="$PROTO_DIR/.tls.trusted"
 proto_tls_trusted() { [ -f "$TLS_TRUSTED_MARK" ]; }
 
+# SHA-256 сертификата в base64 — то, что клиенты понимают как pinSHA256 /
+# pinnedPeerCertSha256. Позволяет не отключать проверку TLS на самоподписанном
+# серте: клиент сверяет отпечаток и не принимает чужой серт. Кэш по пути+mtime:
+# сборка подписки зовёт это на каждого юзера и каждый протокол.
+_cert_pin_path=""; _cert_pin_mtime=""; _cert_pin_val=""
+cert_pin_sha256() {   # cert_file -> base64(sha256(DER))
+    local f="$1" mt v
+    [ -r "$f" ] || return 1
+    mt=$(stat -c %Y "$f" 2>/dev/null || echo 0)
+    if [ "$_cert_pin_path" = "$f" ] && [ "$_cert_pin_mtime" = "$mt" ] && [ -n "$_cert_pin_val" ]; then
+        printf '%s' "$_cert_pin_val"; return 0
+    fi
+    v=$(openssl x509 -in "$f" -outform DER 2>/dev/null \
+        | openssl dgst -sha256 -binary 2>/dev/null \
+        | base64 -w0 2>/dev/null)
+    [ -n "$v" ] || return 1
+    _cert_pin_path="$f"; _cert_pin_mtime="$mt"; _cert_pin_val="$v"
+    printf '%s' "$v"
+}
+
 _proto_cert_has_san() {   # crt
     openssl x509 -in "$1" -noout -ext subjectAltName 2>/dev/null | grep -qE 'DNS:|IP Address:'
 }
