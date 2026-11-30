@@ -1007,6 +1007,7 @@ cluster_sync() {
     cluster_apply_netslots   # число слотов серверов
     cluster_apply_netproxy   # свои прокси пользователей
     net_enforce_all_slots    # уложить выбор в доступные слоты
+    [ "${CLUSTER_NET_CHANGED:-0}" = 1 ] && { declare -F proto_sync_users >/dev/null && proto_sync_users >/dev/null 2>&1 || true; }
     abuse_apply              # подтянуть состояние анти-абуза (балл/окно авто-HC)
     cluster_apply_tgbind     # слить привязки Telegram↔пользователь (LWW по tg_id)
     regen_subscriptions
@@ -1961,6 +1962,9 @@ cluster_online_sync() {
     net_enforce_all_slots
     if [ "${CLUSTER_NET_CHANGED:-0}" = 1 ]; then
         CLUSTER_NET_CHANGED=0
+        # Профиль/прокси могли приехать с соседа: конфиги Xray и sing-box
+        # узнают об этом только из proto_sync_users, одна подписка не поможет.
+        declare -F proto_sync_users >/dev/null && proto_sync_users >/dev/null 2>&1 || true
         publish_manifest
         regen_subscriptions
     fi
