@@ -247,6 +247,9 @@ case "$verb" in
         valid_proxy_host "$5"; valid_num "$6"; valid_login "$7"
         case "$8" in 0|1|-) ;; *) fail 64 bad_enabled "ожидалось 0, 1 или -" ;; esac
         db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
+        _amode=$(net_admin_mode "$1" "$2"); _pol=$(net_server_policy "$2")
+        [ "$_amode" = block ] && fail 3 server_blocked "сервер отключён для этого профиля"
+        [ "$_amode" != grant ] && [ "$_pol" = none ] && fail 3 server_not_available "сервер не входит в профиль"
         take_lock
         _en=1; [ "$8" = 0 ] && _en=0
         # Пароль приходит в окружении, а не в argv: `ps` его не видит (P-196).
