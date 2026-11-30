@@ -349,6 +349,18 @@ net_proto_order_csv() {   # user host
     prov=$(net_server_protocols "$host")
     [ -n "$prov" ] || return 0
     [ "$prov" = "*" ] && prov="$NET_PROTO_SERVER_KEYS"
+    # Что админ вообще разрешил этому человеку. Кабинет не должен показывать
+    # протокол, который всё равно не попадёт в подписку.
+    local ap; ap=$(net_admin_protos "$user" "$host")
+    [ "$ap" = "-" ] && return 0
+    if [ "$ap" != "*" ]; then
+        local filtered="" _p
+        for _p in ${prov//,/ }; do
+            case ",$ap," in *",$_p,"*) filtered="${filtered:+$filtered,}$_p" ;; esac
+        done
+        prov="$filtered"
+    fi
+    [ -n "$prov" ] || return 0
     csv=$(net_client_protos "$user" "$host")
     [ -z "$csv" ] || [ "$csv" = "*" ] && csv="$prov"
     pref=""
