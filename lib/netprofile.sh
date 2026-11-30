@@ -503,6 +503,19 @@ net_state_lines() {   # user
         prov=$(net_server_protocols "$host")
         psel=$(net_client_protos "$user" "$host")
         [ -z "$psel" ] && psel="*"
+        # Кабинет не должен показывать протокол, который админ всё равно не
+        # разрешил: иначе тумблер включается, а ключа в подписке нет.
+        local _ap _p _out=""
+        _ap=$(net_admin_protos "$user" "$host")
+        if [ "$_ap" = "-" ]; then
+            prov=""
+        elif [ "$_ap" != "*" ]; then
+            [ "$prov" = "*" ] && prov="$NET_PROTO_KEYS"
+            for _p in ${prov//,/ }; do
+                case ",$_ap," in *",$_p,"*) _out="${_out:+$_out,}$_p" ;; esac
+            done
+            prov="$_out"
+        fi
         granted=0; [ "$amode" = grant ] && granted=1
         av=1; reason=""
         if [ "$amode" = block ]; then av=0; reason="blocked"; fi
