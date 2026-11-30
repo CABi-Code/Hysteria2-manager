@@ -541,6 +541,7 @@ _render_user_action() {
         echo " 11. 🩺 Диагностика профиля (по кластеру)"
     fi
     echo " 12. 🔢 Устройства и ссылки подписки"
+    sub_enabled && echo " 13. 🔄 Получить синхронизацию (локально)"
     echo " 14. 📱 Привязать/отвязать Telegram (для веб-аппа и бота)"
     if declare -F free_enabled >/dev/null 2>&1 && free_enabled; then
         if declare -F freeplan_off_has >/dev/null 2>&1 && freeplan_off_has "$user"; then
@@ -549,7 +550,6 @@ _render_user_action() {
             echo " 16. 🚫 Отключить бесплатный тариф"
         fi
     fi
-    sub_enabled && echo " 13. 🔄 Получить синхронизацию (локально)"
     echo "  0. ↩  Назад"
     echo ""
 }
