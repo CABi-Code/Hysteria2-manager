@@ -199,6 +199,7 @@ case "$verb" in
         case $? in
             0) printf 'state=%s\n' "$(freeplan_field "$1" 2)" ;;
             3) fail 3 subscription_active "платная подписка ещё действует" ;;
+            4) fail 3 free_disabled "бесплатный тариф отключён для этого профиля" ;;
             *) fail 1 free_failed "не удалось подключить бесплатный тариф" ;;
         esac
         ;;

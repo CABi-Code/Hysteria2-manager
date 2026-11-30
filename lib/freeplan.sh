@@ -160,10 +160,10 @@ freeplan_enter() {   # user [quiet]
 # нельзя, иначе юзер сам себе обрежет оплаченное. Юзер без срока (провижининг без
 # оплаты) тоже попадает сюда — ему проставляем вчерашнюю дату, чтобы состояние
 # было тем же, что и у естественно истёкшего.
-freeplan_activate() {   # user -> 0 ок · 1 нельзя · 3 подписка активна
+freeplan_activate() {   # user -> 0 ок · 1 нельзя · 3 подписка активна · 4 отключено админом
     local user="$1" exp
     free_enabled || return 1
-    freeplan_off_has "$user" && return 1   # опция выключена админом
+    freeplan_off_has "$user" && return 4   # опция выключена админом
     db_user_exists "$user" || is_user_disabled "$user" || return 1
     exp=$(get_user_expiry "$user")
     # Оплаченный срок ещё идёт — перебивать его бесплатным нельзя (та же
