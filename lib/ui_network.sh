@@ -42,7 +42,7 @@ _net_protocols_menu() {   # user host [admin]
         i=0
         for k in "${keys[@]}"; do
             i=$((i + 1))
-            local mark="⚪"; printf -v _c '%s' "$cur"
+            local mark="⚪"
             case ",${cur}," in *",$k,"*) mark="✅" ;; esac
             # Если админ уже сузил набор, показываем это в строке клиента.
             local note=""
