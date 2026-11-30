@@ -122,6 +122,7 @@ net_server_access_set() {   # all|limited|none
     mkdir -p "$DATA_DIR"
     printf '%s|%s\n' "$v" "$(date +%s)" > "$SERVER_ACCESS_FILE"
     chmod 600 "$SERVER_ACCESS_FILE" 2>/dev/null
+    declare -F secure_auth_files >/dev/null && secure_auth_files
     declare -F publish_cluster_serveraccess >/dev/null && publish_cluster_serveraccess
     return 0
 }
@@ -145,6 +146,7 @@ net_admin_set() {   # user host mode [protocols]
     sed -i "/^${user}|${host}|/d" "$NETACCESS_FILE" 2>/dev/null
     printf '%s|%s|%s|%s|%s\n' "$user" "$host" "$mode" "$protos" "$(date +%s)" >> "$NETACCESS_FILE"
     chmod 600 "$NETACCESS_FILE" 2>/dev/null
+    declare -F secure_auth_files >/dev/null && secure_auth_files
     declare -F publish_cluster_netaccess >/dev/null && publish_cluster_netaccess
 }
 
@@ -178,6 +180,7 @@ net_client_set() {   # user host enabled protocols
     sed -i "/^${user}|${host}|/d" "$NETPROFILE_FILE" 2>/dev/null
     printf '%s|%s|%s|%s|%s\n' "$user" "$host" "$enabled" "$protos" "$(date +%s)" >> "$NETPROFILE_FILE"
     chmod 600 "$NETPROFILE_FILE" 2>/dev/null
+    declare -F secure_auth_files >/dev/null && secure_auth_files
     declare -F publish_cluster_netprofile >/dev/null && publish_cluster_netprofile
 }
 

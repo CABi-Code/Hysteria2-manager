@@ -64,6 +64,16 @@ secure_auth_files() {
         chown "${owner}:${group}" "$AUTH_SCRIPT" 2>/dev/null || true
         chmod 750 "$AUTH_SCRIPT" 2>/dev/null || true
     fi
+    # Сетевой профиль читает тот же auth-скрипт: без группы сервиса он молча
+    # пропускал бы проверку (файл 600 root), и выключенный сервер продолжал бы
+    # пускать по старым ключам. netproxy сюда НЕ входит: auth его не читает,
+    # а пароли прокси должны знать только менеджер и владелец.
+    local _nf
+    for _nf in "$NETPROFILE_FILE" "$NETACCESS_FILE" "$SERVER_ACCESS_FILE"; do
+        [ -f "$_nf" ] || continue
+        chown "${owner}:${group}" "$_nf" 2>/dev/null || true
+        chmod 640 "$_nf" 2>/dev/null || true
+    done
 }
 
 # Прогоняет скрипт аутентификации так, как это сделает Hysteria: из-под

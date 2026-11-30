@@ -1746,6 +1746,7 @@ _cluster_apply_netrows() {   # файл раздел awk-скрипт -> 0/1
     printf '%s\n' "$merged" | grep -v '^$' > "$_tmp" 2>/dev/null || : > "$_tmp"
     mv -f "$_tmp" "$file"
     chmod 600 "$file" 2>/dev/null
+    declare -F secure_auth_files >/dev/null && secure_auth_files
     [ "$(md5sum < "$file" | cut -d' ' -f1)" != "$old" ]
 }
 
