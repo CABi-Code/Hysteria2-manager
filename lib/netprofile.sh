@@ -266,7 +266,7 @@ net_servers() {
         pref=$(get_user_prefer "$user")
         [ -n "$pref" ] && prefhost="${pref%%/*}"
     fi
-    if [ -n "$user" ] && [ -s "$NETORDER_FILE" ]; then
+    if [ -n "$user" ]; then
         _net_servers_raw "$user" | awk -F'\t' -v u="$user" -v f="$NETORDER_FILE" -v ph="$prefhost" '
             BEGIN {
                 while ((getline line < f) > 0) {
