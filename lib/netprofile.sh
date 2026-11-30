@@ -604,6 +604,7 @@ net_proxy_set() {   # user host mode type phost pport login [enabled] [proto]
         case "$proto" in vless|vlessx|ss|trojan) ;; *) proto=$(_net_proxy_default_proto "$host") ;; esac
         case "$proto" in vless|vlessx|ss|trojan) ;; *) return 3 ;; esac
         net_server_has_proto "$host" "$proto" || return 3
+        net_proto_in_list "$proto" "$(net_admin_protos "$user" "$host")" || return 3
     else
         proto=""
     fi

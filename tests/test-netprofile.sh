@@ -76,6 +76,7 @@ net_filter_links u <<< $'fin.test\thysteria2://u:p@fin.test:443#HY2' | grep -q '
     || fail "фильтр вырезал разрешённый hy2"
 
 # --- свой via-прокси привязан к протоколу и не даёт отдельный ключ ---
+net_admin_clear u fin.test
 HY2M_PROXY_PASS=pass net_proxy_set u fin.test via socks5 93.184.216.34 1080 user 1 vless >/dev/null || fail "via не сохранён"
 [ "$(net_proxy_proto u fin.test)" = vless ] || fail "via не привязан к протоколу"
 net_proxy_direct_keys u | grep -q 'socks://' && fail "via-прокси попал в подписку отдельным ключом"
