@@ -199,6 +199,16 @@ case "$verb" in
         case "$3" in 0|1) ;; *) fail 64 bad_enabled "ожидалось 0 или 1" ;; esac
         db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
         take_lock
+        if [ "$3" = 1 ]; then
+            _amode=$(net_admin_mode "$1" "$2")
+            _pol=$(net_server_policy "$2")
+            if [ "$_amode" = block ]; then
+                fail 3 server_blocked "сервер отключён для этого профиля"
+            fi
+            if [ "$_amode" != grant ] && [ "$_pol" = none ]; then
+                fail 3 server_not_available "сервер не входит в профиль"
+            fi
+        fi
         # Политики/выданные серверы знают, занимает ли он слот. Мест нет —
         # это доменный отказ, а не «ошибка сервера»: кабинет покажет понятный
         # текст и предложит докупить слоты.
