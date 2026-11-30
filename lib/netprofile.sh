@@ -753,10 +753,10 @@ net_proxy_apply_local() {
 
 # Подпись прямого прокси в подписке. Человек видит её в клиенте, поэтому это
 # не «PROXY», а понятное имя с адресом.
-_net_proxy_tag() {   # type host
+_net_proxy_tag() {   # type host port
     local kind="SOCKS5"
     [ "$1" = http ] && kind="HTTP"
-    printf '%s-прокси · %s' "$kind" "$2"
+    printf '%s-прокси · %s:%s' "$kind" "$2" "$3"
 }
 
 # Прямые ключи прокси для подписки. Печатает «-<TAB>uri»: сервера у них нет,
@@ -767,7 +767,7 @@ net_proxy_direct_keys() {   # user
     net_proxy_direct_rows "$user" | sort -t'|' -k9,9n | while IFS='|' read -r _u id type phost pport login pass en pos _ts; do
         [ "$en" = 1 ] || continue
         [ -n "$phost" ] && [ -n "$pport" ] || continue
-        tag=$(_net_url_esc "$(_net_proxy_tag "$type" "$phost")")
+        tag=$(_net_url_esc "$(_net_proxy_tag "$type" "$phost" "$pport")")
         if [ "$type" = http ]; then
             if [ -n "$login" ]; then
                 printf '%s\t%s\n' "-" "http://$(_net_url_esc "$login"):$(_net_url_esc "$pass")@${phost}:${pport}#${tag}"
