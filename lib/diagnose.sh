@@ -161,16 +161,23 @@ general_diagnose() {
         fi
     fi
 
-    # 3. Доступность извне (тестовый пинг порта)
+    # 3. Доступность извне. Hysteria — UDP, поэтому её порт проверяем по
+    # UDP-сокетам, а не TCP: иначе диагностика честно писала «закрыт» про
+    # рабочий порт и путала админа.
     echo ""
     echo "  ── Доступность извне ──"
-    for p in 80 443 $port; do
+    for p in 80 443; do
         if port_listening "$p" "$myip" 2>/dev/null; then
             echo "  💚 Порт $p/TCP открыт на $myip"
         else
-            echo "  🔴 Порт $p/TCP закрыт на $myip (если не UDP/$port — можно игнорировать)"
+            echo "  🔴 Порт $p/TCP закрыт на $myip"
         fi
     done
+    if ss -lun 2>/dev/null | grep -q ":$port "; then
+        echo "  💚 Порт $port/UDP слушается (Hysteria)"
+    else
+        echo "  🔴 Порт $port/UDP НЕ слушается"
+    fi
     echo ""
     if command -v dig >/dev/null 2>&1; then
         local resolvers
@@ -209,10 +216,10 @@ general_diagnose() {
     [ -z "$cpuload" ] && cpuload=0
     mem_total=$(awk '/MemTotal/{print $2}' /proc/meminfo 2>/dev/null)
     mem_free=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null)
-    fd_max=$(sysctl -n fs.file-max 2>/dev/null || echo ?)
-    fd_used=$(find /proc/*/fd -type f 2>/dev/null | wc -l)
-    echo "  CPU load (1 мин): $cpuload   ·   RAM: $(( mem_free / 1024 )) MiB libres de $(( mem_total / 1024 )) MiB"
-    echo "  Дескрипторы файлов: $fd_used из $fd_max"
+    fd_max=$(ulimit -n 2>/dev/null); [[ "$fd_max" =~ ^[0-9]+$ ]] || fd_max=?
+    fd_used=$(ls /proc/*/fd 2>/dev/null | wc -l)
+    echo "  CPU load (1 мин): $cpuload   ·   RAM: $(( mem_free / 1024 )) MiB свободно из $(( mem_total / 1024 )) MiB"
+    echo "  Дескрипторы файлов: $fd_used открыто (лимит процесса $fd_max)"
     [ "$cpuload" -ge 4 ] 2>/dev/null && echo "  ⚠️  Высокая нагрузка CPU — возможно нехватка ядер для QUIC."
 
     # 7. Файрвол

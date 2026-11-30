@@ -731,6 +731,12 @@ perf_sysctl_apply() {
 # hy2-manager: буферы UDP для QUIC (Hysteria 2)
 net.core.rmem_max=16777216
 net.core.wmem_max=16777216
+net.core.rmem_default=1048576
+net.core.wmem_default=1048576
+# Очередь пакетов, которую ядро отдаёт на обработку. Дефолт 1000 на 1-ядерной
+# ноде — это доли секунды при всплеске QUIC; при переполнении пакеты молча
+# дропаются, и клиент видит «нет сети» без единой ошибки в логе Hysteria.
+net.core.netdev_max_backlog=5000
 EOF
     sysctl -p "$PERF_SYSCTL" >/dev/null 2>&1 || true
 }
