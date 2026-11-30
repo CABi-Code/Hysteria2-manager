@@ -52,7 +52,7 @@ cluster_active_node_count() {   # user -> число
     local user="$1" la peers=0
     la=$(get_user_active "$user")
     if [ -d "$PEERS_DIR" ] && compgen -G "$PEERS_DIR/*.stats" >/dev/null 2>&1; then
-        peers=$(awk -F'\t' -v u="$user" 'NF>=7 && $1==u && $7==1{c++} END{print c+0}' "$PEERS_DIR"/*.stats 2>/dev/null)
+        peers=$(awk -F'\t' -v u="$user" 'NF>=7 && ($1 "")==(u "") && $7==1{c++} END{print c+0}' "$PEERS_DIR"/*.stats 2>/dev/null)
     fi
     [[ "$peers" =~ ^[0-9]+$ ]] || peers=0
     echo $(( la + peers ))
@@ -82,7 +82,7 @@ cluster_active_device_count() {   # user -> число
                 for f in "$PEERS_DIR"/*.stats; do
                     [ -f "$f" ] || continue
                     name=$(basename "$f" .stats)
-                    csv=$(awk -F'\t' -v u="$user" 'NF>=7 && $1==u && $7==1{print (NF>=9?$9:"-"); exit}' "$f" 2>/dev/null)
+                    csv=$(awk -F'\t' -v u="$user" 'NF>=7 && ($1 "")==(u "") && $7==1{print (NF>=9?$9:"-"); exit}' "$f" 2>/dev/null)
                     [ -n "$csv" ] || continue
                     [ "$csv" = "-" ] && csv=""
                     _peer_ips_trusted "$f" || csv="?"   # чужая соль или устаревший файл (P-176)

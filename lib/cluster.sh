@@ -372,9 +372,9 @@ cluster_call() {   # host path [timeout] -> stdout
     # (P-176). Хэш у соседа с той же солью проходит без изменений.
     case "$path" in
         /cluster/stats|/cluster/ips|/cluster/subips|/cluster/online)
-            curl -fsS --max-time "$to" -H "X-Cluster-Auth: $secret" "https://${host}${path}" 2>/dev/null | ip_scrub ;;
+            curl_sec X-Cluster-Auth "$secret" -fsS --max-time "$to" "https://${host}${path}" 2>/dev/null | ip_scrub ;;
         *)
-            curl -fsS --max-time "$to" -H "X-Cluster-Auth: $secret" "https://${host}${path}" 2>/dev/null ;;
+            curl_sec X-Cluster-Auth "$secret" -fsS --max-time "$to" "https://${host}${path}" 2>/dev/null ;;
     esac
 }
 
@@ -384,7 +384,7 @@ cluster_post() {   # host path [timeout] -> stdout
     local host="$1" path="$2" to="${3:-5}" secret
     secret=$(cluster_secret)
     [ -n "$secret" ] || return 1
-    curl -fsS -X POST --max-time "$to" -H "X-Cluster-Auth: $secret" \
+    curl_sec X-Cluster-Auth "$secret" -fsS -X POST --max-time "$to" \
         "https://${host}/api${path}" 2>/dev/null
 }
 
@@ -444,8 +444,8 @@ peer_pull() {   # host name "разделы" [timeout] ["разделы-обну
     for s in $3; do args+=(-o "$dir/$s" "https://${host}/cluster/$s"); done
     # --fail: на 404 (раздела у старой ноды нет) файл не создаётся вовсе.
     # --connect-timeout: мёртвый пир стоит 4 с на раздел, а не полный таймаут.
-    curl -sS --fail --connect-timeout 4 --max-time "$to" \
-        -H "X-Cluster-Auth: $(cluster_secret)" "${args[@]}" >/dev/null 2>&1
+    curl_sec X-Cluster-Auth "$(cluster_secret)" -sS --fail \
+        --connect-timeout 4 --max-time "$to" "${args[@]}" >/dev/null 2>&1
     for s in $3; do
         if [ -s "$dir/$s" ]; then
             case "$s" in
@@ -1034,8 +1034,8 @@ roster_remove() {
 # своём sync применяют у себя запись с наибольшим ts (last-write-wins). Так
 # отключение/удаление/включение распространяются по кластеру, а deleted-tombstone
 # не даёт манифесту/roster пира воскресить юзера обратно.
-cstate_get()    { awk -F'|' -v u="$1" '$1==u{print $2; exit}' "$CLUSTER_STATE_FILE" 2>/dev/null; }
-cstate_get_ts() { local t; t=$(awk -F'|' -v u="$1" '$1==u{print $3; exit}' "$CLUSTER_STATE_FILE" 2>/dev/null); [[ "$t" =~ ^[0-9]+$ ]] && echo "$t" || echo 0; }
+cstate_get()    { awk -F'|' -v u="$1" '($1 "")==(u ""){print $2; exit}' "$CLUSTER_STATE_FILE" 2>/dev/null; }
+cstate_get_ts() { local t; t=$(awk -F'|' -v u="$1" '($1 "")==(u ""){print $3; exit}' "$CLUSTER_STATE_FILE" 2>/dev/null); [[ "$t" =~ ^[0-9]+$ ]] && echo "$t" || echo 0; }
 cstate_set() {   # user state [ts]
     local u="$1" s="$2" ts="${3:-$(date +%s)}"
     mkdir -p "$DATA_DIR"; touch "$CLUSTER_STATE_FILE"
@@ -1068,7 +1068,7 @@ publish_cluster_state() {
 # Поэтому нода, где нажали «Сбросить ссылку», пишет «user|ts» и публикует, а
 # остальные на своём sync видят ts новее применённого и крутят пароль у себя.
 # LWW, как и cstate: применённый ts запоминаем — обратной волны не будет.
-pwreset_get_ts() { local t; t=$(awk -F'|' -v u="$1" '$1==u{print $2; exit}' "$PWRESET_FILE" 2>/dev/null); [[ "$t" =~ ^[0-9]+$ ]] && echo "$t" || echo 0; }
+pwreset_get_ts() { local t; t=$(awk -F'|' -v u="$1" '($1 "")==(u ""){print $2; exit}' "$PWRESET_FILE" 2>/dev/null); [[ "$t" =~ ^[0-9]+$ ]] && echo "$t" || echo 0; }
 pwreset_set() {   # user ts
     mkdir -p "$DATA_DIR"; touch "$PWRESET_FILE"
     sed -i "/^${1}|/d" "$PWRESET_FILE" 2>/dev/null
@@ -1126,7 +1126,7 @@ cluster_apply_pwreset() {
 # как у pwreset и забвения. Границу «что можно удалять» каждая нода применяет
 # свою (ips_forget режет только старше суток) — решение о лимитах остаётся у
 # той ноды, на которой лимит и считается.
-ipforget_get_ts() { local t; t=$(awk -F'|' -v u="$1" '$1==u{print $2; exit}' "$IPFORGET_FILE" 2>/dev/null); [[ "$t" =~ ^[0-9]+$ ]] && echo "$t" || echo 0; }
+ipforget_get_ts() { local t; t=$(awk -F'|' -v u="$1" '($1 "")==(u ""){print $2; exit}' "$IPFORGET_FILE" 2>/dev/null); [[ "$t" =~ ^[0-9]+$ ]] && echo "$t" || echo 0; }
 ipforget_set() {   # user ts
     mkdir -p "$DATA_DIR"; touch "$IPFORGET_FILE"
     sed -i "/^${1}|/d" "$IPFORGET_FILE" 2>/dev/null
@@ -1221,7 +1221,7 @@ cluster_peer_nodeinfo() {   # host ключ -> значение
 # Поэтому нода, где человек попросил его забыть, пишет «user|ts» и публикует;
 # остальные на своём sync видят ts новее применённого и стирают следы у себя.
 # LWW и порядок ровно как у pwreset.
-erase_get_ts() { local t; t=$(awk -F'|' -v u="$1" '$1==u{print $2; exit}' "$ERASE_FILE" 2>/dev/null); [[ "$t" =~ ^[0-9]+$ ]] && echo "$t" || echo 0; }
+erase_get_ts() { local t; t=$(awk -F'|' -v u="$1" '($1 "")==(u ""){print $2; exit}' "$ERASE_FILE" 2>/dev/null); [[ "$t" =~ ^[0-9]+$ ]] && echo "$t" || echo 0; }
 erase_set() {   # user ts
     mkdir -p "$DATA_DIR"; touch "$ERASE_FILE"
     sed -i "/^${1}|/d" "$ERASE_FILE" 2>/dev/null
@@ -1368,7 +1368,7 @@ cluster_delete_local() {   # user
     local user="$1" _t
     valid_name "$user" || return 0   # имя идёт в адрес sed по боевым базам (P-139)
     if [ -f "$SUBTOKENS_DB" ]; then
-        _t=$(awk -F: -v u="$user" '$1==u{print $2; exit}' "$SUBTOKENS_DB" 2>/dev/null)
+        _t=$(awk -F: -v u="$user" '($1 "")==(u ""){print $2; exit}' "$SUBTOKENS_DB" 2>/dev/null)
         [ -n "$_t" ] && rm -f "$WEBROOT/sub/$_t" 2>/dev/null
         sub_token_remove "$user"
     fi

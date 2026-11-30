@@ -83,8 +83,11 @@ addr="$1"; ip="${addr%:*}"; ip="${ip#[}"; ip="${ip%]}"   # убрать :port и
 
 slot="-"    # каким кредом пришли: «-» = базовый пароль юзера, иначе токен ссылки
 id="$user"  # что увидит движок: имя юзера или id слота (см. ниже)
+# Сравнение СТРОК, а не чисел: awk считает «0123» и «123» одним числом, и
+# числовое имя профиля совпадало бы с чужим (P-195). ($1 "") запрещает
+# numeric-сравнение; length($1) уже даёт длину строки.
 awk -F: -v u="$user" -v p="$pass" '
-    $1==u { rest=substr($0, length($1)+2); if (rest==p) { found=1; exit } }
+    ($1 "") == (u "") { rest=substr($0, length($1)+2); if ((rest "") == (p "")) { found=1; exit } }
     END { exit (found?0:1) }
 ' "$DB" || {
     # Пароль слота: у каждой доп. ссылки подписки свой (docs/design/SLOTS).
@@ -92,7 +95,7 @@ awk -F: -v u="$user" -v p="$pass" '
     # обычном подключении лишней работы нет. id наружу — по-прежнему имя
     # юзера: на нём держится весь учёт (трафик, онлайн, кик, tc-классы).
     [ -r "$SLOTS" ] || exit 1
-    line=$(awk -F'|' -v u="$user" -v p="$pass" '$1==u && $2==p { print; exit }' "$SLOTS")
+    line=$(awk -F'|' -v u="$user" -v p="$pass" '($1 "")==(u "") && ($2 "")==(p "") { print; exit }' "$SLOTS")
     [ -n "$line" ] || exit 1
     slot=$(printf '%s' "$line" | cut -d'|' -f3)
     id=$(printf '%s' "$line" | cut -d'|' -f4)
@@ -126,7 +129,10 @@ if grep -q '^SLOT_REJECT=1' "$NODECONF" 2>/dev/null && [ -r "$APISECRET" ]; then
     # Разбираем {"user":2,"user.ab12cd34":1} без jq: он стоит ~100 мс на запуск,
     # а это вызов на КАЖДОЕ подключение. Ключ сравниваем целиком — в id есть и
     # точка, и цифры, так что «вырезать все цифры» из строки нельзя.
-    live=$(curl -s --max-time 2 -H "Authorization: $secret" \
+    # Секрет — через --config, а не -H: auth вызывается на КАЖДОЕ подключение,
+    # и ключ API не должен светиться в `ps` все две секунды запроса.
+    live=$(curl -s --max-time 2 \
+             --config <(printf 'header = "Authorization: %s"\n' "$secret") \
              "http://127.0.0.1:${APIPORT}/online" 2>/dev/null \
            | tr '{,}' '\n' \
            | awk -F':' -v k="$id" '{ gsub(/[" ]/,"",$1); gsub(/[^0-9]/,"",$2)

@@ -350,8 +350,50 @@ restart_hysteria() {
     fi
 }
 
+# curl с секретным заголовком БЕЗ секрета в argv. `ps aux` виден любому
+# локальному пользователю, а `-H "Authorization: <секрет>"` показывал ключ
+# кластера/API всей машине. Заголовок уходит через --config из подстановки
+# процесса: в командной строке curl остаётся только /dev/fd/N.
+curl_sec() {   # header_name secret curl-args...
+    local __h="$1" __s="$2"; shift 2
+    curl --config <(printf 'header = "%s: %s"\n' "$__h" "$__s") "$@"
+}
+
+# Строгий IPv4 (для адресов, которые уходят в ссылки и файрвол). Пусто/мусор
+# от внешнего сервиса раньше попадали в конфиг как есть: «<html>», IPv6 или
+# строка ошибки Cloudflare, и нода «теряла» адрес.
+is_ipv4() {
+    local ip="$1" o
+    [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    for o in ${ip//./ }; do [ "$o" -le 255 ] 2>/dev/null || return 1; done
+    return 0
+}
+
+# Публичный IPv4 ноды. Кэш на час: функция зовётся часто (ссылки, публикация,
+# диагностика), а внешний сервис не должен быть точкой отказа. Ответ проверяем
+# на формат — мусор не кэшируем и не отдаём.
 get_ip() {
-    curl -4s --max-time 5 https://ifconfig.me 2>/dev/null || hostname -I | awk '{print $1}'
+    local ip cache="$DATA_DIR/public_ip" age=999999
+    if [ -s "$cache" ]; then
+        age=$(( $(date +%s) - $(stat -c %Y "$cache" 2>/dev/null || echo 0) ))
+        if [ "$age" -ge 0 ] && [ "$age" -lt 3600 ]; then
+            ip=$(head -1 "$cache" 2>/dev/null | tr -d '[:space:]')
+            is_ipv4 "$ip" && { printf '%s' "$ip"; return 0; }
+        fi
+    fi
+    local u
+    for u in https://ifconfig.me https://api.ipify.org https://icanhazip.com; do
+        ip=$(curl -4fsS --max-time 5 "$u" 2>/dev/null | tr -d '[:space:]')
+        if is_ipv4 "$ip"; then
+            mkdir -p "$DATA_DIR" 2>/dev/null
+            printf '%s\n' "$ip" > "$cache" 2>/dev/null && chmod 644 "$cache" 2>/dev/null
+            printf '%s' "$ip"; return 0
+        fi
+    done
+    # Локальный fallback: первый IPv4 из hostname -I.
+    ip=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+    is_ipv4 "$ip" && { printf '%s' "$ip"; return 0; }
+    return 1
 }
 
 # Порт из listen. Форма listen допускает и ":11478", и "1.2.3.4:11478", и
@@ -381,7 +423,7 @@ get_sni() {
 
 # Пароль активного пользователя берём из базы users.db (а не из config.yaml).
 get_user_password() {
-    awk -F: -v u="$1" '$1==u { print substr($0, length($1)+2); exit }' "$USERS_DB" 2>/dev/null
+    awk -F: -v u="$1" '($1 "")==(u "") { print substr($0, length($1)+2); exit }' "$USERS_DB" 2>/dev/null
 }
 
 # Активные пользователи = строки users.db (отключённые тут не значатся).

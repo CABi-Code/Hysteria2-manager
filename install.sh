@@ -73,6 +73,9 @@ MANAGER_LIBS=(config deps api traffic ip_tracking online expiry limits users cro
 
 # Файлы lib/, которые не модули bash: их нет в _required_libs.
 MANAGER_LIB_FILES="iphash.py"
+# Web API. Основной список — манифест webapi/FILES в репозитории; это fallback,
+# если манифест не скачался (старый тег/сеть). Новый файл добавлять в оба места.
+MANAGER_WEBAPI_FILES="hy2-webapi.py wa_core.py wa_dispatch.py wa_footprint.py wa_online.py wa_payload.py wa_users.py dispatch.sh"
 
 # === УТИЛИТА: скачивание файлов менеджера ===
 download_file() {
@@ -89,31 +92,91 @@ download_file() {
 
 install_manager_files() {
     info "Скачиваю менеджер из $REPO_URL ..."
-    mkdir -p "$INSTALL_DIR/lib"
-    download_file "$REPO_URL/hy2-manager.sh" "$INSTALL_DIR/hy2-manager.sh"
-    download_file "$REPO_URL/VERSION" "$INSTALL_DIR/VERSION"
+    local stage bak libs parsed=1 f base webapi_list
+    stage=$(mktemp -d "${INSTALL_DIR}.new.XXXXXX") || die "Не удалось создать временный каталог"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$stage' 2>/dev/null" EXIT
+
+    # 1) Сначала скачать ВСЁ во временный каталог. Пока сеть не отдала
+    # последний файл, рабочая установка не тронута: раньше обрыв на середине
+    # оставлял ноду с новым hy2-manager.sh и старыми модулями (P-195).
+    download_file "$REPO_URL/hy2-manager.sh" "$stage/hy2-manager.sh"
+    download_file "$REPO_URL/VERSION" "$stage/VERSION"
+
     # Список модулей берём ИЗ скачанного hy2-manager.sh (единый источник правды),
     # чтобы install.sh не рассинхронился при добавлении новых модулей. Fallback —
     # MANAGER_LIBS (если парсинг не удался).
-    local libs parsed=1
-    libs=$(grep -oP '_required_libs=\(\K[^)]*' "$INSTALL_DIR/hy2-manager.sh" 2>/dev/null)
+    libs=$(grep -oP '_required_libs=\(\K[^)]*' "$stage/hy2-manager.sh" 2>/dev/null)
     [ -n "$libs" ] || { libs="${MANAGER_LIBS[*]}"; parsed=0; }
-    local f
+    mkdir -p "$stage/lib"
     for f in $libs; do
-        download_file "$REPO_URL/lib/${f}.sh" "$INSTALL_DIR/lib/${f}.sh"
+        download_file "$REPO_URL/lib/${f}.sh" "$stage/lib/${f}.sh"
     done
     # Не-bash файлы lib/ список модулей не покрывает. Хэшер адресов не доезжал до
     # нод, обновлённых установщиком, и обёртка журнала роняла движки (P-177).
     for f in $MANAGER_LIB_FILES; do
-        download_file "$REPO_URL/lib/${f}" "$INSTALL_DIR/lib/${f}"
+        download_file "$REPO_URL/lib/${f}" "$stage/lib/${f}"
     done
+
+    # 2) Web API. Раньше install.sh его не качал вовсе: на новой ноде каталог
+    # webapi/ оставался от старой версии или отсутствовал, и кабинет/бот
+    # работали со старым API. Список файлов — манифест webapi/FILES (новый файл
+    # не требует правки установщика); fallback — встроенный список.
+    mkdir -p "$stage/webapi"
+    if curl -fsSL --max-time 20 "$REPO_URL/webapi/FILES" -o "$stage/webapi/FILES" 2>/dev/null \
+       && [ -s "$stage/webapi/FILES" ]; then
+        webapi_list=$(grep -E '^[A-Za-z0-9._-]+$' "$stage/webapi/FILES")
+    else
+        webapi_list="$MANAGER_WEBAPI_FILES"
+        rm -f "$stage/webapi/FILES"
+    fi
+    for f in $webapi_list; do
+        download_file "$REPO_URL/webapi/${f}" "$stage/webapi/${f}"
+    done
+
+    # 3) Контрольные суммы. Файл необязательный (старые теги его не знают), но
+    # если он есть — проверяем ВСЁ и падаем до замены файлов: битая закачка или
+    # подменённый по дороге файл не должны доехать до рабочей ноды.
+    if curl -fsSL --max-time 20 "$REPO_URL/SHA256SUMS" -o "$stage/SHA256SUMS" 2>/dev/null \
+       && [ -s "$stage/SHA256SUMS" ]; then
+        ( cd "$stage" && sha256sum -c --quiet SHA256SUMS ) \
+            || die "Контрольные суммы не совпали — обновление отменено, установка не тронута"
+    else
+        rm -f "$stage/SHA256SUMS"
+        warn "SHA256SUMS в репозитории нет — целостность проверена только синтаксисом"
+    fi
+
+    # 4) Синтаксис ДО замены: сломанный модуль не должен попасть на ноду.
+    for f in "$stage"/lib/*.sh "$stage/hy2-manager.sh"; do
+        bash -n "$f" || die "Синтаксическая ошибка в $(basename "$f") — обновление отменено"
+    done
+    if [ -d "$stage/webapi" ]; then
+        python3 -m py_compile "$stage"/webapi/*.py 2>/dev/null \
+            || die "Синтаксическая ошибка в webapi/*.py — обновление отменено"
+        rm -rf "$stage/webapi/__pycache__"
+    fi
+
+    # 5) Замена. Бэкап — на случай сбоя посреди копирования (диск, права).
+    # Каталог целиком не подменяем: на этой машине в /opt/hy2-manager лежит ещё
+    # и git-репозиторий с docs/tests, их терять нельзя.
+    bak=$(mktemp -d "${INSTALL_DIR}.bak.XXXXXX") || die "Не удалось создать бэкап"
+    cp -a "$INSTALL_DIR/." "$bak/" 2>/dev/null || true
+    if ! { mkdir -p "$INSTALL_DIR/lib" "$INSTALL_DIR/webapi" \
+           && cp -a "$stage"/lib/. "$INSTALL_DIR/lib/" \
+           && cp -a "$stage"/webapi/. "$INSTALL_DIR/webapi/" \
+           && cp -a "$stage/hy2-manager.sh" "$INSTALL_DIR/hy2-manager.sh"; }; then
+        cp -a "$bak/." "$INSTALL_DIR/" 2>/dev/null || true
+        rm -rf "$bak"
+        die "Не удалось записать файлы менеджера — восстановлен прежний комплект"
+    fi
+    rm -rf "$bak"
+
     # Модуль, выпавший из списка (разбит на части, удалён при рефакторинге),
     # на ноде оставался НАВСЕГДА: качаем только то, что в списке, и ничего не
     # удаляем. Такой мёртвый двойник потом дорого стоит — правки в него не дают
     # эффекта, он ведь даже не подключается. Чистим только когда список реально
     # разобран из скачанного hy2-manager.sh: fallback-список может отстать.
     if [ "$parsed" = 1 ]; then
-        local base
         for f in "$INSTALL_DIR/lib"/*.sh; do
             [ -f "$f" ] || continue
             base=$(basename "$f" .sh)
@@ -122,8 +185,14 @@ install_manager_files() {
             rm -f "$f"
         done
     fi
+
+    # 6) VERSION — ПОСЛЕДНЕЙ. Пока она старая, соседи и крон видят прежнюю
+    # версию и не считают обновление завершённым.
+    cp -a "$stage/VERSION" "$INSTALL_DIR/VERSION"
     chmod +x "$INSTALL_DIR/hy2-manager.sh"
     ln -sf "$INSTALL_DIR/hy2-manager.sh" /usr/local/bin/hy2-manager
+    trap - EXIT
+    rm -rf "$stage"
 }
 
 setup_log_dir() {

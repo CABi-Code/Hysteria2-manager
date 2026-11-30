@@ -86,7 +86,11 @@ bot_is_admin() {
 # ---------- Telegram API ----------
 tg_api() {   # method [curl args...] -> JSON
     local method="$1"; shift
-    curl -s --max-time 65 "https://api.telegram.org/bot${BOT_TOKEN}/${method}" "$@" 2>/dev/null
+    # Токен бота — в --config, а не в URL: иначе он виден в `ps` любому
+    # локальному пользователю, а с ним можно угнать бота целиком.
+    curl -s --max-time 65 \
+        --config <(printf 'url = "https://api.telegram.org/bot%s/%s"\n' "$BOT_TOKEN" "$method") \
+        "$@" 2>/dev/null
 }
 
 # Экранирование для parse_mode=HTML.

@@ -145,7 +145,7 @@ delete_user() {
     # Снимаем токен подписки и удаляем готовый файл подписки.
     if [ -f "$SUBTOKENS_DB" ]; then
         local _t
-        _t=$(awk -F: -v u="$user" '$1==u{print $2; exit}' "$SUBTOKENS_DB" 2>/dev/null)
+        _t=$(awk -F: -v u="$user" '($1 "")==(u ""){print $2; exit}' "$SUBTOKENS_DB" 2>/dev/null)
         [ -n "$_t" ] && rm -f "$WEBROOT/sub/$_t" 2>/dev/null
         sub_token_remove "$user"
     fi

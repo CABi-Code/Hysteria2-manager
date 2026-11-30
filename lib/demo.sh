@@ -42,7 +42,7 @@ DEMO_MAX_ACTIVE="${DEMO_MAX_ACTIVE:-50}"
 
 demo_enabled() { sub_enabled; }   # без подписки отдавать гостю нечего
 
-demo_row()   { awk -F'|' -v u="$1" '$1==u{print; exit}' "$DEMOS_DB" 2>/dev/null; }
+demo_row()   { awk -F'|' -v u="$1" '($1 "")==(u ""){print; exit}' "$DEMOS_DB" 2>/dev/null; }
 demo_field() { demo_row "$1" | cut -d'|' -f"$2"; }
 demo_is()    { [ -n "$(demo_row "$1")" ]; }
 # Нода профиля: пустое поле в строке = эта нода (строки до появления выбора).
@@ -195,8 +195,9 @@ demo_create_local() {
 demo_create_remote() {   # host -> key=value как demo_create_local
     local host="$1" json out user sub expires cap rate now
     command -v python3 >/dev/null 2>&1 || return 1
-    json=$(curl -fsS --max-time "$DEMO_REMOTE_TIMEOUT" -X POST \
-        -H "X-Cluster-Auth: $(cluster_secret)" -H 'Content-Type: application/json' \
+    json=$(curl_sec X-Cluster-Auth "$(cluster_secret)" \
+        -fsS --max-time "$DEMO_REMOTE_TIMEOUT" -X POST \
+        -H 'Content-Type: application/json' \
         -d '{}' "https://${host}/api/v1/demo" 2>/dev/null) || return 1
 
     out=$(printf '%s' "$json" | python3 -c '

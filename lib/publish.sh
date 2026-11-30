@@ -106,7 +106,7 @@ cluster_user_ips() {
             for f in "$PEERS_DIR"/*.ips; do
                 [ -f "$f" ] || continue
                 name=$(basename "$f" .ips)
-                awk -F'|' -v u="$user" -v n="$name" '$1==u && NF>=5{print $2"|"$3"|"$4"|"$5"|"n}' "$f"
+                awk -F'|' -v u="$user" -v n="$name" '($1 "")==(u "") && NF>=5{print $2"|"$3"|"$4"|"$5"|"n}' "$f"
             done
         fi
     } | awk -F'|' '
@@ -128,7 +128,7 @@ _peer_stat_sum() {   # user col
     [ -d "$PEERS_DIR" ] || { echo 0; return; }
     for f in "$PEERS_DIR"/*.stats; do
         [ -f "$f" ] || continue
-        n=$(awk -F'\t' -v u="$user" -v c="$col" '$1==u{print $c; exit}' "$f" 2>/dev/null)
+        n=$(awk -F'\t' -v u="$user" -v c="$col" '($1 "")==(u ""){print $c; exit}' "$f" 2>/dev/null)
         [[ "$n" =~ ^[0-9]+$ ]] || n=0
         total=$((total + n))
     done
@@ -207,7 +207,7 @@ _cluster_user_tokens() {   # user
             for f in "$PEERS_DIR"/*.stats; do
                 [ -f "$f" ] || continue
                 name=$(basename "$f" .stats)
-                row=$(awk -F'\t' -v u="$user" '$1==u{printf "%d\t%s", $2, (NF>=9?$9:""); exit}' "$f" 2>/dev/null)
+                row=$(awk -F'\t' -v u="$user" '($1 "")==(u ""){printf "%d\t%s", $2, (NF>=9?$9:""); exit}' "$f" 2>/dev/null)
                 n=${row%%$'\t'*}; csv=${row#*$'\t'}; [ "$csv" = "$row" ] && csv=""
                 [ "${n:-0}" -gt 0 ] 2>/dev/null || continue
                 _peer_ips_trusted "$f" || csv="?"
@@ -244,7 +244,7 @@ cluster_user_breakdown() {
         [ -f "$f" ] || continue
         name=$(basename "$f" .stats)
         awk -F'\t' -v u="$user" -v n="$name" \
-            '$1==u{printf "%s\t%s\t%s\t%s\t%s\t%s\n", n,$2,$3,$4,$5,$6}' "$f"
+            '($1 "")==(u ""){printf "%s\t%s\t%s\t%s\t%s\t%s\n", n,$2,$3,$4,$5,$6}' "$f"
     done
 }
 

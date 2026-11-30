@@ -173,8 +173,11 @@
 | [P-192](OPS.md#p-192) | Caddy жив, но на другом IP — ключи ноды пропали из подписок, отчёт зелёный | `lib/caddy.sh`, `lib/diagnose.sh`, `lib/ui_subscription.sh` | [ops](OPS.md) | ✅ |
 | [P-193](PROTOCOLS.md#p-193) | `?serverDescription=` в ключах: Hiddify показывает хвост как имя сервера | `lib/node.sh`, `lib/sub_links.sh`, `lib/ui_subscription.sh` | [protocols](PROTOCOLS.md) | ✅ |
 | [P-194](LIMITS.md#p-194) | Бессрочный доступ и бесплатный тариф: уведомления по кругу, «0 дней» читался как бессрочность | `lib/freeplan.sh`, `lib/expiry.sh`, `lib/ui_users.sh` | [limits](LIMITS.md) | ✅ |
+| [P-195](OPS.md#p-195) | Установщик не качал `webapi/`, обновлял файлы по одному и молча падал в amd64 | `install.sh`, `lib/protocols.sh` | [ops](OPS.md) | ✅ |
+| [P-196](OPS.md#p-196) | Секреты в аргументах командной строки видны в `ps` | `lib/config.sh`, `lib/cluster.sh`, `lib/tgbot.sh` | [ops](OPS.md) | ✅ |
+| [P-197](OPS.md#p-197) | `get_ip` отдавал что угодно (HTML, IPv6, ошибку) | `lib/config.sh` | [ops](OPS.md) | ✅ |
 
-Следующий свободный номер — **P-195**.
+Следующий свободный номер — **P-198**.
 
 Номера **P-74** и **P-75** выданы задним числом: обе линии — `main` и
 `integration-multiprotocol` — независимо заняли `P-52` и `P-53` под разные

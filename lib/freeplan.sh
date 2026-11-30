@@ -91,7 +91,7 @@ FREE_MONTH_SEC=2592000   # 30 суток
 # Снять метку может только админ кнопкой «Включить бесплатный тариф».
 FREEPLAN_OFF_FILE="${FREEPLAN_OFF_FILE:-$DATA_DIR/freeplan_off.dat}"
 
-freeplan_off_row() { awk -F'|' -v u="$1" '$1==u{print; exit}' "$FREEPLAN_OFF_FILE" 2>/dev/null; }
+freeplan_off_row() { awk -F'|' -v u="$1" '($1 "")==(u ""){print; exit}' "$FREEPLAN_OFF_FILE" 2>/dev/null; }
 freeplan_off_has() { [ -n "$(freeplan_off_row "$1")" ]; }
 freeplan_off_ts()  { local t; t=$(freeplan_off_row "$1" | cut -d'|' -f2); [[ "$t" =~ ^[0-9]+$ ]] && echo "$t" || echo 0; }
 
@@ -120,7 +120,7 @@ freeplan_off_clear() {   # user
 
 # ---------- состояние ----------
 
-freeplan_row()  { awk -F'|' -v u="$1" '$1==u{print; exit}' "$FREEPLAN_FILE" 2>/dev/null; }
+freeplan_row()  { awk -F'|' -v u="$1" '($1 "")==(u ""){print; exit}' "$FREEPLAN_FILE" 2>/dev/null; }
 freeplan_has()  { [ -n "$(freeplan_row "$1")" ]; }
 freeplan_field(){ freeplan_row "$1" | cut -d'|' -f"$2"; }
 
@@ -192,7 +192,7 @@ freeplan_user_bytes() {   # user -> bytes
     # растёт до рестарта движка, и такое сложение завысило бы расход в разы.
     line=$(grep "^${user}|" "$ACTIVITY_PREV_FILE" 2>/dev/null | head -1)
     cum=$(printf '%s' "$line" | cut -d'|' -f2)
-    base=$(awk -F'|' -v u="$user" '$1==u {printf "%.0f", $2+$3; exit}' "$TRAFFIC_PREV_FILE" 2>/dev/null)
+    base=$(awk -F'|' -v u="$user" '($1 "")==(u "") {printf "%.0f", $2+$3; exit}' "$TRAFFIC_PREV_FILE" 2>/dev/null)
     if [[ "$cum" =~ ^[0-9]+$ ]]; then
         [[ "$base" =~ ^[0-9]+$ ]] || base=0
         [ "$cum" -gt "$base" ] && total=$(( total + cum - base ))
@@ -206,7 +206,7 @@ freeplan_user_bytes() {   # user -> bytes
     if [ -d "$PEERS_DIR" ] && compgen -G "$PEERS_DIR/*.stats" >/dev/null 2>&1; then
         # «%.0f», а не «%d»: mawk (штатный awk в Debian) режет %d по int32, и любой
         # расход пира больше 2 ГиБ превращался в 2147483647 — квота недосчитывалась.
-        peers=$(awk -F'\t' -v u="$user" 'NF>=4 && $1==u {s+=$3+$4} END{printf "%.0f", s+0}' "$PEERS_DIR"/*.stats 2>/dev/null)
+        peers=$(awk -F'\t' -v u="$user" 'NF>=4 && ($1 "")==(u "") {s+=$3+$4} END{printf "%.0f", s+0}' "$PEERS_DIR"/*.stats 2>/dev/null)
         [[ "$peers" =~ ^[0-9]+$ ]] && total=$(( total + peers ))
     fi
     printf '%s' "$total"

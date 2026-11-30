@@ -36,13 +36,14 @@ setup_stats_api() {
 api_get() {
     local secret
     secret=$(get_api_secret)
-    curl -s --max-time 3 -H "Authorization: $secret" "http://127.0.0.1:${API_PORT}${1}" 2>/dev/null
+    curl_sec Authorization "$secret" -s --max-time 3 \
+        "http://127.0.0.1:${API_PORT}${1}" 2>/dev/null
 }
 
 api_post() {
     local secret
     secret=$(get_api_secret)
-    curl -s --max-time 3 -X POST -H "Authorization: $secret" \
+    curl_sec Authorization "$secret" -s --max-time 3 -X POST \
         -H "Content-Type: application/json" -d "$2" \
         "http://127.0.0.1:${API_PORT}${1}" 2>/dev/null
 }
@@ -58,7 +59,7 @@ hy_kick_user() {   # user
     ids=$(
         printf '"%s"' "$user"
         [ -r "$SLOTPASS_DB" ] && awk -F'|' -v u="$user" \
-            'NF>=4 && $1==u && $4!="" && !seen[$4]++ { printf ",\"%s\"", $4 }' "$SLOTPASS_DB" 2>/dev/null
+            'NF>=4 && ($1 "")==(u "") && $4!="" && !seen[$4]++ { printf ",\"%s\"", $4 }' "$SLOTPASS_DB" 2>/dev/null
     )
     api_post "/kick" "[${ids}]"
 }

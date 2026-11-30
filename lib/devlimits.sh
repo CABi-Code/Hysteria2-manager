@@ -88,7 +88,7 @@ _yield_order() {   # user localn
             for f in "$PEERS_DIR"/*.stats; do
                 [ -f "$f" ] || continue
                 awk -F'\t' -v u="$user" -v n="$(_peer_host "$(basename "$f" .stats)")" \
-                    'NF>=2 && $1==u && ($2+0)>0 {print (NF>=7 && $7==1 ? 1 : 0)"\t"$2"\t"n}' "$f"
+                    'NF>=2 && ($1 "")==(u "") && ($2+0)>0 {print (NF>=7 && $7==1 ? 1 : 0)"\t"$2"\t"n}' "$f"
             done
         fi
     } | LC_ALL=C sort -t$'\t' -k1,1nr -k2,2nr -k3,3
@@ -114,7 +114,7 @@ _kick_details() {   # user localn
             to_entries[] | select(.value > 0)
             | select(.key == $u or (.key | startswith($u + ".")))
             | "\(.key)=\(.value)"' 2>/dev/null | paste -sd, -)
-    auth=$(awk -F'|' -v u="$user" -v now="$now" '$1==u {a[++n]=$2"@"(now-$3)"s"}
+    auth=$(awk -F'|' -v u="$user" -v now="$now" '($1 "")==(u "") {a[++n]=$2"@"(now-$3)"s"}
             END {for (i=n; i>0 && i>n-5; i--) o=o (o?",":"") a[i]; printf "%s", o}' \
             "$AUTHMAP_FILE" 2>/dev/null)
     peers=""
@@ -122,7 +122,7 @@ _kick_details() {   # user localn
         for f in "$PEERS_DIR"/*.stats; do
             [ -f "$f" ] || continue
             name=$(basename "$f" .stats)
-            row=$(awk -F'\t' -v u="$user" '$1==u {printf "%s/%s/%s", $2, (NF>=7?$7:"-"), (NF>=9&&$9!=""?$9:"-"); exit}' "$f" 2>/dev/null)
+            row=$(awk -F'\t' -v u="$user" '($1 "")==(u "") {printf "%s/%s/%s", $2, (NF>=7?$7:"-"), (NF>=9&&$9!=""?$9:"-"); exit}' "$f" 2>/dev/null)
             peers="${peers} peer=${name}:${row:--}@$(( now - $(stat -c %Y "$f" 2>/dev/null || echo "$now") ))s"
         done
     fi
@@ -130,7 +130,7 @@ _kick_details() {   # user localn
         "$(get_user_hardcheck_effective "$user" 2>/dev/null)" \
         "$(get_user_active "$user" 2>/dev/null || echo 0)" \
         "$hy" "$auth" \
-        "$(printf '%s\n' "${CACHED_PROTO_IPS:-}" | awk -F'|' -v u="$user" '$1==u && $2!="" {print $2}' | sort -u | paste -sd, -)" \
+        "$(printf '%s\n' "${CACHED_PROTO_IPS:-}" | awk -F'|' -v u="$user" '($1 "")==(u "") && $2!="" {print $2}' | sort -u | paste -sd, -)" \
         "$peers" \
         "$(_cluster_user_tokens "$user" | sort -u | paste -sd, -)" \
         "$(_yield_order "$user" "$localn" | tr '\t' '/' | paste -sd' ' -)"
@@ -259,7 +259,7 @@ enforce_active_node_limit() {
                     [ -f "$f" ] || continue
                     name=$(basename "$f" .stats)
                     awk -F'\t' -v u="$user" -v n="$name" \
-                        'NF>=8 && $1==u && $7==1 && ($8+0)>0 {print $8"|"n}' "$f"
+                        'NF>=8 && ($1 "")==(u "") && $7==1 && ($8+0)>0 {print $8"|"n}' "$f"
                 done
             fi
         )

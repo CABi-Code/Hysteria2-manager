@@ -95,8 +95,12 @@ build_user_link() {
         insec=""; sni=$(node_host 2>/dev/null || echo "$sni")
     fi
     # Явный SNI из карточки Hysteria сильнее вычисленного: админ мог выписать
-    # серт на другое имя или поставить перед нодой фронт.
-    declare -F hy_sni >/dev/null 2>&1 && sni=$(hy_sni)
+    # серт на другое имя или поставить перед нодой фронт. Именно ЯВНЫЙ: пустое
+    # значение не должно затирать домен ноды хостом маскарада.
+    if declare -F hy_sni_override >/dev/null 2>&1; then
+        local _hy_sni; _hy_sni=$(hy_sni_override)
+        [ -n "$_hy_sni" ] && sni="$_hy_sni"
+    fi
     # Подпись ОБЯЗАНА быть urlencode: в ней пробелы, «|» и эмодзи, а сырой
     # пробел в URI недопустим — строгий парсер клиента такую ссылку отбросит.
     # Остальные протоколы гоняют тег через тот же _proto_urlenc.
@@ -127,7 +131,7 @@ build_user_all_links() {
             proto_user_uris "$user" "$lp" "$ip" "$(render_tag "$user")"
         # Ключи остальных нод кластера из манифестов пиров (все их протоколы).
         [ -d "$PEERS_DIR" ] && cat "$PEERS_DIR"/*.manifest 2>/dev/null \
-            | awk -F'\t' -v u="$user" '$1==u{print $2}'
+            | awk -F'\t' -v u="$user" '($1 "")==(u ""){print $2}'
     } | grep -v '^$' | awk -v sd="$(_sub_desc_flag)" '
         {
           # Хвост Happ (?serverDescription=) Hiddify показывает как имя сервера.
@@ -156,7 +160,7 @@ build_user_all_links() {
 sub_token_for() {
     local user="$1" token
     touch "$SUBTOKENS_DB" 2>/dev/null
-    token=$(awk -F: -v u="$user" '$1==u{print $2; exit}' "$SUBTOKENS_DB" 2>/dev/null)
+    token=$(awk -F: -v u="$user" '($1 "")==(u ""){print $2; exit}' "$SUBTOKENS_DB" 2>/dev/null)
     if [ -z "$token" ]; then
         token=$(pwgen -s 40 1)
         printf '%s:%s\n' "$user" "$token" >> "$SUBTOKENS_DB"
@@ -172,14 +176,14 @@ sub_token_remove() { sed -i "/^${1}:/d" "$SUBTOKENS_DB" 2>/dev/null; }
 # нескольким людям и по логам Caddy видеть IP отдельно по каждой ссылке.
 
 # Все ЛОКАЛЬНЫЕ токены юзера (первый — основной, созданный sub_token_for).
-sub_tokens_all() { awk -F: -v u="$1" '$1==u{print $2}' "$SUBTOKENS_DB" 2>/dev/null; }
+sub_tokens_all() { awk -F: -v u="$1" '($1 "")==(u ""){print $2}' "$SUBTOKENS_DB" 2>/dev/null; }
 
 # Токены юзера ПО ВСЕМУ КЛАСТЕРУ (локальные + кэш пиров). Это список того, что
 # нода ОБЯЗАНА обслуживать (подписки, пароли слотов, заголовки Caddy), а не
 # список устройств: см. sub_links_used.
 sub_tokens_cluster() {
     { sub_tokens_all "$1"
-      [ -d "$PEERS_DIR" ] && awk -F: -v u="$1" '$1==u{print $2}' "$PEERS_DIR"/*.subtokens 2>/dev/null; } \
+      [ -d "$PEERS_DIR" ] && awk -F: -v u="$1" '($1 "")==(u ""){print $2}' "$PEERS_DIR"/*.subtokens 2>/dev/null; } \
     | grep -v '^$' | sort -u
 }
 
@@ -193,7 +197,7 @@ sub_peer_extra_tokens() {   # user
     local f
     for f in "$PEERS_DIR"/*.subtokens; do
         [ -f "$f" ] || continue
-        awk -F: -v u="$1" '$1==u && ++n > 1 {print $2}' "$f" 2>/dev/null
+        awk -F: -v u="$1" '($1 "")==(u "") && ++n > 1 {print $2}' "$f" 2>/dev/null
     done
 }
 
@@ -495,7 +499,7 @@ regen_user_subscription() {   # user [ip port obfs sni]
                 [ -n "$lp" ] && declare -F proto_user_uris >/dev/null 2>&1 && \
                     proto_user_uris "$user" "$lp" "$ip" "$(render_tag "$user")"
                 [ -d "$PEERS_DIR" ] && cat "$PEERS_DIR"/*.manifest 2>/dev/null \
-                    | awk -F'\t' -v u="$user" '$1==u{print $2}'
+                    | awk -F'\t' -v u="$user" '($1 "")==(u ""){print $2}'
             } | sub_filter_protocols "$user" | grep -v '^$' | awk -v sd="$(_sub_desc_flag)" '
                 {
                   # Хвост Happ (?serverDescription=) Hiddify показывает как имя
@@ -530,12 +534,12 @@ regen_user_subscription() {   # user [ip port obfs sni]
     # УДАЛЁННОГО свой токен НЕ создаём (иначе воскреснет) — только перезапишем
     # пустым уже существующие токены пиров.
     if [ "$cst" = "deleted" ]; then
-        toks=$( [ -d "$PEERS_DIR" ] && awk -F: -v u="$user" '$1==u{print $2}' "$PEERS_DIR"/*.subtokens 2>/dev/null )
+        toks=$( [ -d "$PEERS_DIR" ] && awk -F: -v u="$user" '($1 "")==(u ""){print $2}' "$PEERS_DIR"/*.subtokens 2>/dev/null )
     else
         toks=$(
             sub_token_for "$user" >/dev/null    # гарантируем основной токен
             sub_tokens_all "$user"              # ВСЕ локальные токены (доп. ссылки)
-            [ -d "$PEERS_DIR" ] && awk -F: -v u="$user" '$1==u{print $2}' "$PEERS_DIR"/*.subtokens 2>/dev/null
+            [ -d "$PEERS_DIR" ] && awk -F: -v u="$user" '($1 "")==(u ""){print $2}' "$PEERS_DIR"/*.subtokens 2>/dev/null
         )
     fi
     toks=$(printf '%s\n' "$toks" | grep -v '^$' | sort -u)
@@ -554,7 +558,7 @@ regen_user_subscription() {   # user [ip port obfs sni]
     # чужой токен у нас «доп.», а у той ноды — основной, и подсунь мы туда
     # свой пароль слота, устройство пришло бы к ней с кредом, которого она
     # для этого токена не ждёт. Слот живёт на ноде, которая его выдала.
-    primary=$(awk -F: -v u="$user" '$1==u{print $2; exit}' "$SUBTOKENS_DB" 2>/dev/null)
+    primary=$(awk -F: -v u="$user" '($1 "")==(u ""){print $2; exit}' "$SUBTOKENS_DB" 2>/dev/null)
     locals=$(sub_tokens_all "$user")
     while IFS= read -r tok; do
         # Токен становится именем файла, а часть списка — из кэша пиров. Вход

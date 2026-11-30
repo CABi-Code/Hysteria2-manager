@@ -20,6 +20,10 @@ TARIFFS_CONF="$HY2M_DATA_DIR/tariffs.conf"
 fail() { echo "❌ $1"; exit 1; }
 GB=$((1024*1024*1024))
 NOTIFY=""; RUNNING=0; BYTES=$((6*GB))
+# Срок у юзера на бесплатном тарифе всегда есть (вчерашний): пустой срок —
+# это бессрочный доступ, которому опция не положена (P-194).
+EXPIRY=$(date -d yesterday +%Y-%m-%d)
+get_user_expiry()         { printf '%s' "$EXPIRY"; }
 bot_running()             { return "$RUNNING"; }
 freeplan_user_bytes()     { printf '%s' "$BYTES"; }
 publish_cluster_freeplan(){ :; }

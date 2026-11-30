@@ -434,7 +434,7 @@ ips_forget() {   # user
     before=$(get_user_ip_count "$user")
     tmp="${IPS_FILE}.tmp.$BASHPID"
     awk -F'|' -v user="$user" -v cut="$cut" \
-        '!($1 == user && NF >= 4 && $4 + 0 < cut)' "$IPS_FILE" > "$tmp" \
+        '!(($1 "")==(user "") && NF >= 4 && $4 + 0 < cut)' "$IPS_FILE" > "$tmp" \
         && mv "$tmp" "$IPS_FILE" || { rm -f "$tmp"; return 1; }
     after=$(get_user_ip_count "$user")
     removed=$(( before - after ))
@@ -442,7 +442,7 @@ ips_forget() {   # user
     # Адреса, скачивавшие подписку по ссылкам этого юзера, — та же история и тот
     # же срок. Ключ там токен, поэтому сначала собираем токены пользователя.
     local tokens
-    tokens=$(awk -F: -v u="$user" '$1 == u { print $2 }' "$SUBTOKENS_DB" 2>/dev/null | tr '\n' ' ')
+    tokens=$(awk -F: -v u="$user" '($1 "")==(u "") { print $2 }' "$SUBTOKENS_DB" 2>/dev/null | tr '\n' ' ')
     if [ -n "${tokens// /}" ] && [ -s "$SUBIPS_FILE" ]; then
         tmp="${SUBIPS_FILE}.tmp.$BASHPID"
         awk -F'|' -v toks=" $tokens " -v cut="$cut" '

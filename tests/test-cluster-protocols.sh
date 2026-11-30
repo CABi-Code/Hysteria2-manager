@@ -58,8 +58,12 @@ age=$(echo "$out" | awk -F'|' '$1=="Германия" && $2=="hy2"{print $7}')
 [ "$age" -ge 500 ] 2>/dev/null \
     || { echo "FAIL: возраст данных пира не посчитан (got '$age')"; exit 1; }
 
-[ "$(cluster_proto_state Германия vless)" = "1|1|8443|tcp|$age" ] \
-    || { echo "FAIL: cluster_proto_state отдал не то: $(cluster_proto_state Германия vless)"; exit 1; }
+# Возраст считается от текущего времени и между двумя вызовами успевает
+# прибавить секунду — сравниваем с допуском, иначе тест падает по часам.
+st=$(cluster_proto_state Германия vless)
+st_age=${st##*|}; st_head=${st%|*}
+[ "$st_head" = "1|1|8443|tcp" ] && [ "$st_age" -ge $((age - 2)) ] && [ "$st_age" -le $((age + 5)) ] \
+    || { echo "FAIL: cluster_proto_state отдал не то: $st (ждали 1|1|8443|tcp|~$age)"; exit 1; }
 [ -z "$(cluster_proto_state Молчун hy2)" ] \
     || { echo "FAIL: по пиру без данных должно быть пусто"; exit 1; }
 

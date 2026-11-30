@@ -120,7 +120,7 @@ ym_pending_get() { awk -F'|' -v l="$1" '$1==l{print; exit}' "$YM_PENDING_FILE" 2
 ym_find_operation() {   # label
     local token resp
     token=$(bot_get YM_TOKEN); [ -n "$token" ] || return 1
-    resp=$(curl -s --max-time 20 -H "Authorization: Bearer $token" \
+    resp=$(curl_sec Authorization "Bearer $token" -s --max-time 20 \
         -d "type=deposition" --data-urlencode "label=$1" -d "details=true" \
         "$YM_HISTORY_URL" 2>/dev/null) || return 1
     printf '%s' "$resp" | jq -r '.operations[]? | select(.status=="success")

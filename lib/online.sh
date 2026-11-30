@@ -69,7 +69,7 @@ refresh_online() {   # [force]
 # «?» означает «сессия есть, адрес не определён» — такую нельзя схлопывать с
 # чужими, см. _online_tokens.
 get_user_online_ips() {   # user
-    printf '%s\n' "${CACHED_ONLINE_IPS:-}" | awk -F'|' -v u="$1" '$1==u && $2!=""{print $2}'
+    printf '%s\n' "${CACHED_ONLINE_IPS:-}" | awk -F'|' -v u="$1" '($1 "")==(u "") && $2!=""{print $2}'
 }
 
 # Адреса Hysteria-сессий: своего API с IP у Hysteria нет, но auth-скрипт пишет
@@ -89,7 +89,7 @@ _online_hysteria_ip_lines() {   # json {user: conns}
         # устройство, и юзера на лимите 1 выбивало по всему кластеру (P-163).
         # Недосчёт здесь безопаснее пересчёта: лишний кик рвёт платящего.
         ips=$(awk -F'|' -v u="$user" -v lim="$n" '
-                $1==u && $2!="" { a[++total]=$2 }
+                ($1 "")==(u "") && $2!="" { a[++total]=$2 }
                 END { for (i=total; i>0 && i>total-lim; i--) if (!s[a[i]]++) print u "|" a[i] }
               ' "$AUTHMAP_FILE" 2>/dev/null)
         [ -n "$ips" ] && echo "$ips" || printf '%s|?\n' "$user"

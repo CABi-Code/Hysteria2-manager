@@ -222,7 +222,10 @@ _proto_arch() {
         x86_64|amd64) echo amd64 ;;
         aarch64|arm64) echo arm64 ;;
         armv7l) echo armv7 ;;
-        *) echo amd64 ;;
+        # Раньше здесь молча возвращался amd64: на неизвестной архитектуре
+        # установщик качал бинарник под x86 и падал уже после распаковки, а
+        # сообщение выглядело как «сломался GitHub». Лучше честная ошибка.
+        *) return 1 ;;
     esac
 }
 
@@ -246,8 +249,10 @@ proto_install_xray() {
     [ -z "$XRAY_FORCE_INSTALL" ] && command -v "$XRAY_BIN" >/dev/null 2>&1 && [ -x "$XRAY_BIN" ] && return 0
     echo "  📦 Устанавливаю Xray-core (VLESS/REALITY/XHTTP, Shadowsocks-2022)..."
     local arch zip tmp url ver sum
-    case "$(_proto_arch)" in
-        amd64) arch="64" ;; arm64) arch="arm64-v8a" ;; armv7) arch="arm32-v7a" ;; *) arch="64" ;;
+    arch=$(_proto_arch) || { echo "  ❌ Неизвестная архитектура $(uname -m): не знаю, какой бинарник Xray качать"; return 1; }
+    case "$arch" in
+        amd64) arch="64" ;; arm64) arch="arm64-v8a" ;; armv7) arch="arm32-v7a" ;;
+        *) echo "  ❌ Архитектура $arch не поддерживается Xray"; return 1 ;;
     esac
     # XRAY_VERSION в protocols.conf (например «v25.1.1») фиксирует версию; пусто
     # или latest — как раньше, свежий релиз (и свежие исправления в нём).
@@ -279,7 +284,8 @@ proto_install_singbox() {
     command -v "$SINGBOX_BIN" >/dev/null 2>&1 && [ -x "$SINGBOX_BIN" ] && return 0
     echo "  📦 Устанавливаю sing-box (TUIC v5)..."
     local arch tag ver tmp tgz url
-    arch=$(_proto_arch)
+    arch=$(_proto_arch) || { echo "  ❌ Неизвестная архитектура $(uname -m): не знаю, какой бинарник sing-box качать"; return 1; }
+    case "$arch" in amd64|arm64|armv7) ;; *) echo "  ❌ Архитектура $arch не поддерживается sing-box"; return 1 ;; esac
     # SINGBOX_VERSION в protocols.conf («v1.13.14») фиксирует версию; пусто или
     # latest — спрашиваем у GitHub, как раньше. Контрольных сумм sing-box рядом
     # с релизом не публикует, сверять не с чем — проверяем только, что бинарник
@@ -751,7 +757,7 @@ _proto_singbox_struct_hash() {
 _proto_tuic_conn_count() {
     local secret n
     secret=$(cat "$SINGBOX_API_SECRET_FILE" 2>/dev/null)
-    n=$(curl -s --max-time 3 -H "Authorization: Bearer ${secret}" \
+    n=$(curl_sec Authorization "Bearer ${secret}" -s --max-time 3 \
         "http://127.0.0.1:${SINGBOX_API_PORT}/connections" 2>/dev/null \
         | jq '(.connections // []) | length' 2>/dev/null)
     [[ "$n" =~ ^[0-9]+$ ]] && echo "$n" || echo 0
@@ -1164,7 +1170,7 @@ proto_collect_tuic_traffic() {
     proto_tuic_enabled || return 0
     local secret conns prev="$PROTO_DIR/tuic_conn_prev" newprev="$PROTO_DIR/tuic_conn_prev.tmp.$BASHPID"
     secret=$(cat "$SINGBOX_API_SECRET_FILE" 2>/dev/null)
-    conns=$(curl -s --max-time 3 -H "Authorization: Bearer ${secret}" \
+    conns=$(curl_sec Authorization "Bearer ${secret}" -s --max-time 3 \
         "http://127.0.0.1:${SINGBOX_API_PORT}/connections" 2>/dev/null)
     [ -n "$conns" ] || return 0
     echo "$conns" | jq empty 2>/dev/null || return 0
@@ -1273,7 +1279,7 @@ proto_tuic_activity_lines() {   # [bytes|conns|ips]
     proto_tuic_enabled || return 0
     local mode="${1:-bytes}" secret conns
     secret=$(cat "$SINGBOX_API_SECRET_FILE" 2>/dev/null)
-    conns=$(curl -s --max-time 3 -H "Authorization: Bearer ${secret}" \
+    conns=$(curl_sec Authorization "Bearer ${secret}" -s --max-time 3 \
         "http://127.0.0.1:${SINGBOX_API_PORT}/connections" 2>/dev/null)
     [ -n "$conns" ] || return 0
     echo "$conns" | jq empty 2>/dev/null || return 0
@@ -1401,7 +1407,7 @@ proto_xray_kick() {   # user -> 0 если сняли
     systemctl is-active --quiet "$XRAY_SERVICE" 2>/dev/null || return 1
 
     local user="$1" row uid psk t
-    row=$(_proto_xray_desired_users | awk -F'\t' -v u="$user" '$1==u{print; exit}')
+    row=$(_proto_xray_desired_users | awk -F'\t' -v u="$user" '($1 "")==(u ""){print; exit}')
     [ -n "$row" ] || return 1
     IFS=$'\t' read -r _ uid psk <<< "$row"
 
@@ -1510,7 +1516,7 @@ proto_tuic_kick() {   # user -> 0 если что-то закрыли
 
     local user="$1" secret conns ips id n=0
     secret=$(cat "$SINGBOX_API_SECRET_FILE" 2>/dev/null)
-    conns=$(curl -s --max-time 3 -H "Authorization: Bearer ${secret}" \
+    conns=$(curl_sec Authorization "Bearer ${secret}" -s --max-time 3 \
         "http://127.0.0.1:${SINGBOX_API_PORT}/connections" 2>/dev/null)
     { [ -n "$conns" ] && echo "$conns" | jq empty 2>/dev/null; } || return 1
 
@@ -1532,7 +1538,7 @@ proto_tuic_kick() {   # user -> 0 если что-то закрыли
 
     while IFS= read -r id; do
         [ -n "$id" ] || continue
-        curl -s --max-time 3 -X DELETE -H "Authorization: Bearer ${secret}" \
+        curl_sec Authorization "Bearer ${secret}" -s --max-time 3 -X DELETE \
             "http://127.0.0.1:${SINGBOX_API_PORT}/connections/${id}" >/dev/null 2>&1 \
             && n=$((n + 1))
     done < <(echo "$conns" | jq -r --argjson ips "$(printf '%s\n' "$ips" | jq -R . | jq -sc .)" \

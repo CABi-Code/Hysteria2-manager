@@ -286,8 +286,8 @@ user_debug() {
 
     echo "  🔗 Ссылка-подписка: $(subscription_url "$user")"
     local toks
-    toks=$( { awk -F: -v u="$user" '$1==u{print $2}' "$SUBTOKENS_DB" 2>/dev/null
-              [ -d "$PEERS_DIR" ] && awk -F: -v u="$user" '$1==u{print $2}' "$PEERS_DIR"/*.subtokens 2>/dev/null; } \
+    toks=$( { awk -F: -v u="$user" '($1 "")==(u ""){print $2}' "$SUBTOKENS_DB" 2>/dev/null
+              [ -d "$PEERS_DIR" ] && awk -F: -v u="$user" '($1 "")==(u ""){print $2}' "$PEERS_DIR"/*.subtokens 2>/dev/null; } \
             | grep -v '^$' | sort -u )
     echo "  🎫 Токенов в кластере: $(printf '%s\n' "$toks" | grep -c .) (любой работает на любой ноде)"
 
