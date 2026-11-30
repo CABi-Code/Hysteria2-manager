@@ -196,7 +196,7 @@ enforce_device_limits() {
     # заморозка прошлого прогона (см. proto_xray_kick).
     declare -F proto_xray_repair >/dev/null && proto_xray_repair
 
-    local user localn total
+    local user localn total local_over active now last pc nc
     while IFS= read -r user; do
         [ -n "$user" ] || continue
         # Юзеров с жёсткой проверкой этот кик тоже касается (P-41). Раньше их
