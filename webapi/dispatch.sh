@@ -280,6 +280,9 @@ case "$verb" in
         take_lock
         net_slots_set "$1" "$2" || fail 1 slots_failed "не удалось сохранить число слотов"
         net_enforce_slots "$1"
+        # Подняли слоты — у пользователя мог появиться ещё один сервер по
+        # умолчанию; подписка должна увидеть это сразу, а не через пять минут.
+        declare -F sub_refresh >/dev/null && sub_refresh "$1" >/dev/null 2>&1 || true
         printf 'server_slots=%s\n' "$(net_slots_get "$1")"
         ;;
 
