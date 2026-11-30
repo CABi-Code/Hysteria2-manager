@@ -649,6 +649,12 @@ net_proxy_direct_set() {   # user id type phost pport login enabled [pos]
     if [ -n "$id" ]; then
         net_valid_user "$id" || return 1
         old=$(net_proxy_direct_row "$user" "$id")
+        # id от клиента делает повтор идемпотентным, но новый прокси всё равно
+        # упирается в общий потолок: id не должен обходить лимит.
+        if [ -z "$old" ]; then
+            count=$(net_proxy_direct_count "$user")
+            [ "$count" -lt "$NET_PROXY_DIRECT_MAX" ] || return 4
+        fi
     else
         count=$(net_proxy_direct_count "$user")
         [ "$count" -lt "$NET_PROXY_DIRECT_MAX" ] || return 4

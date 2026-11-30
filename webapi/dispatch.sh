@@ -263,7 +263,10 @@ case "$verb" in
             3) fail 3 bad_protocol "у сервера нет такого Xray-протокола" ;;
             *) fail 1 proxy_failed "не удалось сохранить прокси" ;;
         esac
-        declare -F sub_refresh >/dev/null && sub_refresh "$1" >/dev/null 2>&1 || true
+        # net_proxy_set уже пересобрал локальный конфиг Xray (hot apply).
+        # Полный sub_refresh здесь гонял бы proto_sync_users второй раз и
+        # перезапускал движки на каждый клик — клиент не дожидался ответа.
+        declare -F regen_user_subscription >/dev/null && regen_user_subscription "$1" >/dev/null 2>&1 || true
         printf 'proxy=ok\n'
         ;;
 
@@ -273,7 +276,7 @@ case "$verb" in
         db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
         take_lock
         net_proxy_del "$1" "$2"
-        declare -F sub_refresh >/dev/null && sub_refresh "$1" >/dev/null 2>&1 || true
+        declare -F regen_user_subscription >/dev/null && regen_user_subscription "$1" >/dev/null 2>&1 || true
         printf 'removed=1\n'
         ;;
 
@@ -295,7 +298,8 @@ case "$verb" in
             4) fail 3 proxy_limit "достигнут лимит прямых прокси (100)" ;;
             *) fail 1 proxy_failed "не удалось сохранить прокси" ;;
         esac
-        declare -F sub_refresh >/dev/null && sub_refresh "$1" >/dev/null 2>&1 || true
+        # Прямой прокси — только строка подписки, конфиги движков не меняются.
+        declare -F regen_user_subscription >/dev/null && regen_user_subscription "$1" >/dev/null 2>&1 || true
         printf 'proxy_id=%s\nproxies=%s\n' "$_newid" "$(net_proxy_direct_count "$1")"
         ;;
 
@@ -307,7 +311,7 @@ case "$verb" in
         db_user_exists "$_user" || is_user_disabled "$_user" || fail 2 user_not_found "пользователь не найден"
         take_lock
         net_proxy_direct_order "$_user" "$@" || fail 1 order_failed "не удалось сохранить порядок прокси"
-        declare -F sub_refresh >/dev/null && sub_refresh "$_user" >/dev/null 2>&1 || true
+        declare -F regen_user_subscription >/dev/null && regen_user_subscription "$_user" >/dev/null 2>&1 || true
         printf 'ordered=%s\n' "$#"
         ;;
 
@@ -317,7 +321,7 @@ case "$verb" in
         db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
         take_lock
         net_proxy_direct_del "$1" "$2"
-        declare -F sub_refresh >/dev/null && sub_refresh "$1" >/dev/null 2>&1 || true
+        declare -F regen_user_subscription >/dev/null && regen_user_subscription "$1" >/dev/null 2>&1 || true
         printf 'removed=1\n'
         ;;
 
