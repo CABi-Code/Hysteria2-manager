@@ -1702,7 +1702,11 @@ publish_cluster_serveraccess() {
     mkdir -p "$WEBROOT/cluster"
     local p ts
     p=$(cut -d'|' -f1 "$SERVER_ACCESS_FILE" 2>/dev/null)
-    case "$p" in all|limited|none) ;; *) p=all ;; esac
+    # Пустого файла нет у ноды, которая ещё не выбирала политику. Публикуем
+    # ДЕЙСТВУЮЩУЮ (по умолчанию limited), а не all: иначе сосед видел бы
+    # «без лимита» там, где у нас считаются слоты.
+    [ -n "$p" ] || p=$(net_server_policy 2>/dev/null)
+    case "$p" in all|limited|none) ;; *) p=limited ;; esac
     ts=$(cut -d'|' -f2 "$SERVER_ACCESS_FILE" 2>/dev/null)
     [[ "$ts" =~ ^[0-9]+$ ]] || ts=$(date +%s)
     printf '%s|%s|%s\n' "$(node_host)" "$p" "$ts" > "$WEBROOT/cluster/serveraccess.tmp.$BASHPID"
