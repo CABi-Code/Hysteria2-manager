@@ -82,13 +82,13 @@ publish_* ──> $WEBROOT/cluster/<раздел>
 Полный список — `CLUSTER_SYNC_SECTIONS` в `lib/cluster.sh`, назначение каждого
 раздела — в [CLUSTER-SCOPE.md](CLUSTER-SCOPE.md). Разделы делятся на три вида:
 
-* **Состояние** (`state`, `expiry`, `userlimits`, `freeplan`, `abuse`, `tgbind`) —
+* **Состояние** (`state`, `expiry`, `userlimits`, `freeplan`, `netaccess`, `netprofile`, `netslots`, `netproxy`, `abuse`, `tgbind`) —
   сливается LWW по метке времени.
 * **Объявления** (`erase`, `pwreset`, `ipforget`, `updatereq`) — «я это сделал,
   сделайте у себя». Не сливаются: получатель решает сам и своё решение не
   перепубликовывает.
 * **Справка** (`manifest`, `subtokens`, `roster`, `ips`, `subips`, `stats`,
-  `rates`, `nodeinfo`, `version`, `protocols`, `demos`, `netday`) — читается как есть.
+  `rates`, `nodeinfo`, `version`, `protocols`, `serveraccess`, `demos`, `netday`) — читается как есть.
 
 `nodeinfo` — единственный раздел, где нода утверждает факты **о себе**
 (`LABEL`, `WEBAPI`), и слияния у него нет: сосед такое перезаписывать не должен.
