@@ -292,7 +292,7 @@ proxies_menu() {
                     proxy_apply
                     echo "  ⚪ Трафик снова идёт напрямую."
                 else
-                    if [ "$(proxy_enabled_rows | grep -c .)" = 0 ]; then
+                    if [ "$(proxy_enabled_rows | grep -c . || true)" = 0 ]; then
                         echo "  ❌ Нет включённых прокси — сначала добавьте и включите."
                     else
                         proxy_route_set 1

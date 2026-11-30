@@ -32,7 +32,7 @@ proxy_route_set() {   # 0|1
 }
 
 proxy_rows() { grep -vE '^\s*(#|$)' "$PROXIES_CONF" 2>/dev/null; }
-proxy_count() { proxy_rows | grep -c .; }
+proxy_count() { proxy_rows | grep -c . || true; }
 
 # Все включённые прокси: name|type|host|port|user|pass
 proxy_enabled_rows() { proxy_rows | awk -F'|' '$7=="1" && $3!="" && $4!=""'; }
@@ -224,7 +224,7 @@ proxy_apply() {
 
 proxy_status_line() {
     local n on
-    n=$(proxy_count); on=$(proxy_enabled_rows | grep -c .)
+    n=$(proxy_count); on=$(proxy_enabled_rows | grep -c . || true)
     if [ "$n" = 0 ]; then echo "⚪ прокси не заданы"; return; fi
     if proxy_route_enabled; then echo "💚 ${on}/${n} включено, трафик через прокси"; else echo "⚪ ${on}/${n} задано, выход напрямую"; fi
 }
