@@ -312,8 +312,14 @@ curl -X POST -H "$H" -H 'Content-Type: application/json' \
 протоколы и слоты в порядке подписки. `selected` — выбор человека, `available` —
 можно ли включить (сервер `none` без `grant` включить нельзя). `reason` —
 машинный код (`slot_limit`, `not_available`, `blocked`). `protocols[].proxy` —
-via-прокси, привязанный к этому протоколу; `proxies[]` — прямые прокси без
-сервера. Пароль прокси наружу **не** отдаётся, только `has_password`.
+via-прокси, привязанный к этому протоколу (у каждого протокола свой); `proxies[]`
+— прямые прокси без сервера. Пароль прокси наружу **не** отдаётся, только
+`has_password`.
+
+Via-прокси не заменяет обычный ключ: в подписке рядом появляется
+дополнительный ключ с подписью `<сервер> > proxy | <протокол> | онлайн …`.
+На ноде это отдельный клиент Xray с email `<user>~proxy`; его трафик, онлайн и
+кик по лимиту устройств считаются на того же человека.
 
 ```json
 {"ok":true,"data":{
@@ -338,7 +344,7 @@ via-прокси, привязанный к этому протоколу; `prox
 | `POST /v1/users/{name}/network/protocols` | `{host, protocols:["hy2","vless"]}` | оставить только эти протоколы; пустой список = сервер выключен |
 | `POST /v1/users/{name}/network/order` | `{servers:[…], proxies:[…]}` | порядок серверов и прямых прокси в подписке |
 | `POST /v1/users/{name}/network/proxy` | `{host, protocol:"vless\|vlessx\|ss\|trojan", mode:"via", type:"socks5\|http", proxy_host, proxy_port, login?, password?, enabled}` | сохранить via-прокси под протоколом; пустой `password` = не менять прежний |
-| `DELETE /v1/users/{name}/network/proxy/{host}` | — | удалить via-прокси (надгробие для кластера) |
+| `DELETE /v1/users/{name}/network/proxy/{host}?protocol=vless` | — | удалить via-прокси под протоколом (без `protocol` — все); надгробие для кластера |
 | `POST /v1/users/{name}/network/proxies` | `{id?, type, proxy_host, proxy_port, login?, password?, enabled, pos?}` | прямой прокси без сервера, до 100 |
 | `DELETE /v1/users/{name}/network/proxies/{id}` | — | удалить прямой прокси |
 | `POST /v1/users/{name}/server-slots` | `{slots}` | поставить число мест; цену считает надстройка, менеджер только применяет |

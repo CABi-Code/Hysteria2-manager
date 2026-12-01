@@ -451,7 +451,15 @@ class Handler(BaseHTTPRequestHandler):
         user = need_username(name)
         if not RE_SERVER_HOST.fullmatch(host or ""):
             raise ApiError(400, "invalid_host", "host: домен или IP сервера")
-        self.dispatch("net-proxy-del", user, host)
+        # Протокол необязателен: без него снимаются все via-прокси этого сервера
+        # (совместимость), с ним — только прокси под конкретным ключом.
+        protocol = self.query.get("protocol", "")
+        if protocol not in ("", "vless", "vlessx", "ss", "trojan"):
+            raise ApiError(400, "invalid_protocol", "protocol: vless, vlessx, ss или trojan")
+        args = ["net-proxy-del", user, host]
+        if protocol:
+            args.append(protocol)
+        self.dispatch(*args)
         return network_payload(user)
 
     def h_network_proxies(self, name):

@@ -494,37 +494,52 @@ _proto_skip_tuic_user() { declare -F demo_is >/dev/null 2>&1 && demo_is "$1"; }
 # Vision требует raw-TCP инбаунд (network:tcp) — с XHTTP/WS flow невалиден и Xray
 # отвергнет клиента, поэтому flow приходит аргументом: "xtls-rprx-vision" для
 # TCP-инбаунда и "" для XHTTP. flow ДОЛЖЕН совпадать в инбаунде и в share-ссылке.
-_proto_xray_vless_clients() {   # [flow]
-    local flow="${1-xtls-rprx-vision}" proto="${2:-vless}" u p first=1
+_proto_xray_vless_clients() {   # [flow] [vless|vlessx]
+    local flow="${1-xtls-rprx-vision}" proto="${2:-vless}" u p first=1 pu
     while IFS=: read -r u p; do
         [ -n "$u" ] || continue
         declare -F net_local_proto_ok >/dev/null 2>&1 && ! net_local_proto_ok "$u" "$proto" && continue
         [ "$first" = 1 ] || printf ','
         printf '{"id":"%s","email":"%s","flow":"%s"}' "$(proto_uuid "$u" "$p")" "$u" "$flow"
         first=0
+        # Дополнительный клиент для прокси-ключа: тот же инбаунд, свой email и
+        # свой UUID. Обычный ключ остаётся прямым — маршрут в прокси включается
+        # только для служебного email (net_proxy_xray_rules).
+        if declare -F net_proxy_enabled_for >/dev/null 2>&1 && net_proxy_enabled_for "$u" "$proto"; then
+            pu=$(net_proxy_client_name "$u")
+            printf ',{"id":"%s","email":"%s","flow":"%s"}' "$(proto_uuid "$pu" "$p")" "$pu" "$flow"
+        fi
     done < "$USERS_DB"
 }
 # SS-2022 клиенты Xray: [{ "password":uPSK, "email":user }, ...]
 _proto_xray_ss_clients() {
-    local u p first=1
+    local u p first=1 pu
     while IFS=: read -r u p; do
         [ -n "$u" ] || continue
         declare -F net_local_proto_ok >/dev/null 2>&1 && ! net_local_proto_ok "$u" ss && continue
         [ "$first" = 1 ] || printf ','
         printf '{"password":"%s","email":"%s"}' "$(proto_upsk "$u" "$p")" "$u"
         first=0
+        if declare -F net_proxy_enabled_for >/dev/null 2>&1 && net_proxy_enabled_for "$u" ss; then
+            pu=$(net_proxy_client_name "$u")
+            printf ',{"password":"%s","email":"%s"}' "$(proto_upsk "$pu" "$p")" "$pu"
+        fi
     done < "$USERS_DB"
 }
 # Trojan-клиенты Xray: [{ "password":UUID, "email":user }, ...] — пароль
 # детерминированный (proto_uuid), как у VLESS/TUIC.
 _proto_xray_trojan_clients() {
-    local u p first=1
+    local u p first=1 pu
     while IFS=: read -r u p; do
         [ -n "$u" ] || continue
         declare -F net_local_proto_ok >/dev/null 2>&1 && ! net_local_proto_ok "$u" trojan && continue
         [ "$first" = 1 ] || printf ','
         printf '{"password":"%s","email":"%s"}' "$(proto_uuid "$u" "$p")" "$u"
         first=0
+        if declare -F net_proxy_enabled_for >/dev/null 2>&1 && net_proxy_enabled_for "$u" trojan; then
+            pu=$(net_proxy_client_name "$u")
+            printf ',{"password":"%s","email":"%s"}' "$(proto_uuid "$pu" "$p")" "$pu"
+        fi
     done < "$USERS_DB"
 }
 # TUIC-юзеры sing-box: [{ "name":user, "uuid":UUID, "password":pass }, ...]
@@ -858,10 +873,16 @@ _proto_xray_struct_hash() {
 # порядок не зависел от локали вызывающего (TUI и крон могут отличаться), иначе
 # comm сравнит несравнимое.
 _proto_xray_desired_users() {
-    local u p
+    local u p pu
     while IFS=: read -r u p; do
         [ -n "$u" ] || continue
         printf '%s\t%s\t%s\n' "$u" "$(proto_uuid "$u" "$p")" "$(proto_upsk "$u" "$p")"
+        # Служебный клиент прокси-ключа. Трафик по нему считается на того же
+        # человека: суффикс срезается в сборщиках статистики.
+        if declare -F net_proxy_enabled_any >/dev/null 2>&1 && net_proxy_enabled_any "$u"; then
+            pu=$(net_proxy_client_name "$u")
+            printf '%s\t%s\t%s\n' "$pu" "$(proto_uuid "$pu" "$p")" "$(proto_upsk "$pu" "$p")"
+        fi
     done < "$USERS_DB" | LC_ALL=C sort
 }
 
@@ -1290,7 +1311,7 @@ proto_activity_cum_lines() {
                 reduce ((.stat // [])[]
                         | select(.name != null and (.name | startswith("user>>>")))) as $s
                     ({}; .[($s.name | split(">>>"))[1]] += (($s.value // 0) | tonumber))
-                | to_entries[] | "\(.key)|\(.value)"' 2>/dev/null
+                | to_entries[] | "\(.key | sub("~proxy$"; ""))|\(.value)"' 2>/dev/null
     fi
     [ "$1" = "no-tuic" ] || proto_tuic_activity_lines   # TUIC по sourceIP (user в API пуст)
     return 0
@@ -1309,7 +1330,8 @@ proto_xray_split_lines() {
                     | select(.name != null and (.name | startswith("user>>>")))) as $s
                 ({};
                  ($s.name | split(">>>")) as $p
-                 | .[$p[1]] = ((.[$p[1]] // {down:0, up:0})
+                 | ($p[1] | sub("~proxy$"; "")) as $u
+                 | .[$u] = ((.[$u] // {down:0, up:0})
                     | if $p[3]=="downlink" then .down += (($s.value//0)|tonumber)
                       elif $p[3]=="uplink" then .up += (($s.value//0)|tonumber) else . end))
             | to_entries[] | "\(.key)|\(.value.down)|\(.value.up)"' 2>/dev/null
@@ -1397,13 +1419,22 @@ proto_online_ip_lines() {
         # ~100 мс на запуск — на два десятка профилей это лишние секунды на
         # КАЖДУЮ перерисовку экрана. Формат ответа простой: строки «"<ip>": <ts>»
         # (ts всегда после последнего двоеточия, так что IPv6 не ломает разбор).
-        local u now
+        local u now base
         now=$(date +%s)
-        while IFS=: read -r u _; do
+        {
+            cut -d: -f1 "$USERS_DB" 2>/dev/null
+            if declare -F net_proxy_enabled_any >/dev/null 2>&1; then
+                while IFS=: read -r u _; do
+                    [ -n "$u" ] || continue
+                    net_proxy_enabled_any "$u" && net_proxy_client_name "$u"
+                done < "$USERS_DB"
+            fi
+        } | while IFS= read -r u; do
             [ -n "$u" ] || continue
+            base="${u%~proxy}"
             "$XRAY_BIN" api statsonlineiplist --server="127.0.0.1:${XRAY_API_PORT}" \
                     -email "$u" 2>/dev/null \
-                | awk -v u="$u" -v now="$now" -v w="${XRAY_ONLINE_WINDOW_SEC:-120}" '
+                | awk -v u="$base" -v now="$now" -v w="${XRAY_ONLINE_WINDOW_SEC:-120}" '
                     {
                         s = $0
                         while (match(s, /"[0-9a-fA-F][0-9a-fA-F.:]*"[ \t]*:[ \t]*[0-9]+/)) {
@@ -1412,7 +1443,7 @@ proto_online_ip_lines() {
                             if (now - (r[n] + 0) <= w) print u "|" q[2]
                         }
                     }'
-        done < "$USERS_DB"
+        done
     fi
     if proto_tuic_enabled; then
         # metadata.user у sing-box НЕТ (перепроверено на 1.13.14: 44 соединения
@@ -1452,21 +1483,27 @@ proto_xray_kick() {   # user -> 0 если сняли
     { [ -x "$XRAY_BIN" ] && command -v jq >/dev/null 2>&1; } || return 1
     systemctl is-active --quiet "$XRAY_SERVICE" 2>/dev/null || return 1
 
-    local user="$1" row uid psk t
-    row=$(_proto_xray_desired_users | awk -F'\t' -v u="$user" '($1 "")==(u ""){print; exit}')
-    [ -n "$row" ] || return 1
-    IFS=$'\t' read -r _ uid psk <<< "$row"
-
-    while IFS= read -r t; do
-        "$XRAY_BIN" api rmu --server="127.0.0.1:${XRAY_API_PORT}" -tag="$t" "$user" >/dev/null 2>&1
-    done < <(_proto_xray_tags)
-
-    # Возврат — отдельным процессом: крон не должен ждать конца заморозки.
-    # Если этот процесс не доживёт (перезагрузка, kill), юзера вернёт
-    # proto_xray_repair на ближайшем прогоне энфорсера.
-    ( sleep "$XRAY_KICK_FREEZE_SEC"; _proto_xray_add_user "$user" "$uid" "$psk" ) >/dev/null 2>&1 &
-    disown 2>/dev/null
-
+    local user="$1" row uid psk t u
+    local -a users=("$user")
+    if declare -F net_proxy_enabled_any >/dev/null 2>&1 && net_proxy_enabled_any "$user"; then
+        users+=("$(net_proxy_client_name "$user")")
+    fi
+    local any=0
+    for u in "${users[@]}"; do
+        row=$(_proto_xray_desired_users | awk -F'\t' -v u="$u" '($1 "")==(u ""){print; exit}')
+        [ -n "$row" ] || continue
+        IFS=$'\t' read -r _ uid psk <<< "$row"
+        any=1
+        while IFS= read -r t; do
+            "$XRAY_BIN" api rmu --server="127.0.0.1:${XRAY_API_PORT}" -tag="$t" "$u" >/dev/null 2>&1
+        done < <(_proto_xray_tags)
+        # Возврат — отдельным процессом: крон не должен ждать конца заморозки.
+        # Если этот процесс не доживёт (перезагрузка, kill), юзера вернёт
+        # proto_xray_repair на ближайшем прогоне энфорсера.
+        ( sleep "$XRAY_KICK_FREEZE_SEC"; _proto_xray_add_user "$u" "$uid" "$psk" ) >/dev/null 2>&1 &
+        disown 2>/dev/null
+    done
+    [ "$any" = 1 ] || return 1
     return 0
 }
 

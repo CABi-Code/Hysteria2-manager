@@ -17,13 +17,15 @@
 | `netaccess.dat` | админ | `user\|host\|mode\|protocols\|ts` | разрешения: `allow`, `block`, `grant` |
 | `netprofile.dat` | клиент/кабинет | `user\|host\|enabled\|protocols\|ts` | выбор: `1/0`, `*` или список |
 | `netslots.dat` | админ/биллинг | `user\|slots\|ts` | сколько серверов «в пределах слотов» доступно |
-| `netproxy.dat` | клиент | `user\|host\|mode\|type\|phost\|pport\|login\|pass\|enabled\|ts\|proto` | via-прокси под протоколом |
+| `netproxy.dat` | клиент | `user\|host\|mode\|type\|phost\|pport\|login\|pass\|enabled\|ts\|proto` | via-прокси; **строка на протокол** |
 | `netproxy_direct.dat` | клиент | `user\|id\|type\|phost\|pport\|login\|pass\|enabled\|pos\|ts` | прямые прокси без сервера |
 | `netorder.dat` | клиент | `user\|host\|pos\|ts` | порядок серверов в подписке |
 
-Все четыре пользовательских файла **кластерные** и сливаются LWW по `ts`
-(`cluster_apply_net*`). Политика сервера — факт о самой ноде, как `nodeinfo`:
-её не сливают, соседи читают её из `peers/<нода>.serveraccess`.
+Все пользовательские файлы **кластерные** и сливаются LWW по `ts`
+(`cluster_apply_net*`). У `netproxy.dat` ключ слияния —
+`пользователь+сервер+протокол`: под VLESS и Trojan могут быть разные прокси, и
+второй не должен затирать первый. Политика сервера — факт о самой ноде, как
+`nodeinfo`: её не сливают, соседи читают её из `peers/<нода>.serveraccess`.
 
 ### Политика сервера
 
@@ -97,16 +99,25 @@ SOCKS5/HTTP выбирается рядом). Приватные и локаль
 
 | Вид | Что происходит |
 |---|---|
-| `via` | трафик выбранного протокола Xray этого человека на этой ноде идёт через его прокси: outbound плюс правило по `email`+`inboundTag`. Наш сервер — посредник |
+| `via` | трафик выбранного протокола Xray этого человека на этой ноде идёт через его прокси: outbound плюс правило по служебному `email`+`inboundTag`. Наш сервер — посредник |
 | `direct` | прокси добавляется в подписку отдельным ключом `socks://`/`http://`; наш сервер в маршруте не участвует. До 100 штук, сервера у него нет |
 
 Hysteria2 и TUIC исходящий прокси не умеют — это ограничение движков, поэтому
 `via` разрешён только для VLESS/VLESS-XHTTP/SS/Trojan. Прокси-строка в
-кабинете висит **под протоколом**, к которому привязана.
+кабинете висит **под протоколом**, к которому привязана; под каждым Xray-
+протоколом может быть свой прокси.
+
+`via` не подменяет обычный ключ. На ноде у человека появляется второй клиент
+Xray с email `<user>~proxy`; маршрут в прокси включается только для него.
+В подписке рядом с обычным ключом появляется **дополнительный** ключ с тем же
+сервером и подписью `<сервер> > proxy | <протокол> | онлайн …`. Обычный ключ
+остаётся прямым. Трафик обоих клиентов считается на одного человека: суффикс
+`~proxy` срезается в сборщиках статистики, а онлайн и кик по лимиту устройств
+обрабатывают оба email.
 
 Удаление via-прокси — **надгробие** (`enabled=0`, пустой host), а не удаление
-строки: иначе сосед вернул бы её из кэша. Прямые прокси тоже удаляются
-надгробием по `id`.
+строки: иначе сосед вернул бы её из кэша. Надгробие пишется на конкретный
+протокол. Прямые прокси тоже удаляются надгробием по `id`.
 
 ## Где править
 
@@ -126,7 +137,7 @@ Hysteria2 и TUIC исходящий прокси не умеют — это о�
 | `POST /v1/users/{name}/network/protocols` | `{host, protocols:[…]}` |
 | `POST /v1/users/{name}/network/order` | `{servers:[…], proxies:[…]}` — порядок серверов и прямых прокси |
 | `POST /v1/users/{name}/network/proxy` | `{host, protocol, mode:"via", type, proxy_host, proxy_port, login?, password?, enabled}` |
-| `DELETE /v1/users/{name}/network/proxy/{host}` | удалить via-прокси |
+| `DELETE /v1/users/{name}/network/proxy/{host}?protocol=vless` | удалить via-прокси под протоколом (без `protocol` — все) |
 | `POST /v1/users/{name}/network/proxies` | прямой прокси `{id?, type, proxy_host, proxy_port, login?, password?, enabled, pos?}` |
 | `DELETE /v1/users/{name}/network/proxies/{id}` | удалить прямой прокси |
 | `POST /v1/users/{name}/server-slots` | `{slots}` — число мест (после оплаты) |
@@ -139,8 +150,8 @@ Hysteria2 и TUIC исходящий прокси не умеют — это о�
 - **Новый протокол** — добавить ключ в `NET_PROTO_KEYS`, `net_proto_name`,
   `net_link_proto` и в `NET_PROTO_ORDER`/`NET_PROTO_LABELS` Python-слоя, плюс
   проверку в генераторе конфига. Одна точка — `net_proto_allowed`. Если он
-  умеет исходящий прокси — добавить в `net_proxy_inbound` и `XRAY_PROTOCOLS`
-  кабинета.
+  умеет исходящий прокси — добавить в `net_proxy_inbound`, `net_proxy_sub_links`
+  и `XRAY_PROTOCOLS` кабинета.
 - **Новая политика сервера** — `net_server_policy` и `net_server_selected_raw`;
   UI-подписи в `net_server_policy_line`.
 - **Другая цена слотов** — `servers.rub_per_day` в админке, код не трогать.

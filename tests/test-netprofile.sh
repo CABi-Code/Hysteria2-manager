@@ -24,7 +24,7 @@ printf 'gr.test|limited|1\n' > "$PEERS_DIR/gr.test.serveraccess"
 printf 'deu.test|deu.test\ngr.test|gr.test\n' > "$CLUSTER_CONF"
 printf 'hy2|1|1|443|udp\nvless|1|1|8443|tcp\n' > "$PEERS_DIR/deu.test.protocols"
 printf 'hy2|1|1|443|udp\n' > "$PEERS_DIR/gr.test.protocols"
-proto_state_lines() { printf 'hy2|1|1|443|udp\nvless|1|1|8443|tcp\n'; }
+proto_state_lines() { printf 'hy2|1|1|443|udp\nvless|1|1|8443|tcp\ntrojan|1|1|8444|tcp\n'; }
 cluster_peer_name() { printf '%s' "$1"; }
 
 # --- политика: all и limited включены по умолчанию, слоты считаются ---
@@ -75,11 +75,31 @@ net_filter_links u <<< $'fin.test\thysteria2://u:p@fin.test:443#HY2\nfin.test\tv
 net_filter_links u <<< $'fin.test\thysteria2://u:p@fin.test:443#HY2' | grep -q '^hysteria2://' \
     || fail "фильтр вырезал разрешённый hy2"
 
-# --- свой via-прокси привязан к протоколу и не даёт отдельный ключ ---
+# --- via-прокси привязан к протоколу и даёт отдельный ключ ---
 net_admin_clear u fin.test
+net_client_set u fin.test 1 "vless,trojan" >/dev/null
 HY2M_PROXY_PASS=pass net_proxy_set u fin.test via socks5 93.184.216.34 1080 user 1 vless >/dev/null || fail "via не сохранён"
 [ "$(net_proxy_proto u fin.test)" = vless ] || fail "via не привязан к протоколу"
-net_proxy_direct_keys u | grep -q 'socks://' && fail "via-прокси попал в подписку отдельным ключом"
+net_proxy_enabled_for u vless || fail "via не включён"
+net_proxy_direct_keys u | grep -q 'socks://' && fail "via-прокси попал в список прямых"
+
+# Ключ прокси — дополнительный: обычный vless остаётся, рядом появляется «> proxy».
+proto_build_vless() { printf 'vless://%s#%s\n' "$1" "$4"; }
+proto_build_trojan() { printf 'trojan://%s#%s\n' "$1" "$4"; }
+links=$(net_proxy_sub_links u pass fin.test 'Fin | {protocol} | online 0')
+printf '%s\n' "$links" | grep -q 'u~proxy' || fail "прокси-ключ не получил служебный email"
+printf '%s\n' "$links" | grep -q 'Fin > proxy' || fail "в подписи прокси-ключа нет «> proxy»"
+
+# Второй протокол не затирает первый.
+HY2M_PROXY_PASS=p2 net_proxy_set u fin.test via http 93.184.216.35 8080 user2 1 trojan >/dev/null || fail "второй via не сохранён"
+[ "$(net_proxy_rows u fin.test | wc -l)" = 2 ] || fail "второй прокси затёр первый"
+net_proxy_enabled_for u trojan || fail "trojan-прокси не включён"
+net_proxy_xray_rules | grep -q '"user":\["u~proxy"\],"inboundTag":\["trojan-in"\]' \
+    || fail "правило trojan-прокси не на служебный email"
+
+# Снятие одного протокола не трогает второй.
+net_proxy_del u fin.test vless >/dev/null
+[ "$(net_proxy_rows u fin.test | awk -F'|' '$5!=""{print $11}')" = trojan ] || fail "снятие vless задело trojan"
 
 # --- прямой прокси не привязан к серверу и даёт отдельный ключ ---
 pid=$(net_proxy_direct_set u "" socks5 93.184.216.34 1080 user 1 0) || fail "direct не сохранён"

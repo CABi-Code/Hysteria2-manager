@@ -1795,12 +1795,19 @@ cluster_apply_netslots() {
 
 cluster_apply_netproxy() {
     sub_enabled || return 0
+    # LWW по пользователю+серверу+протоколу: под VLESS и Trojan могут быть
+    # разные прокси, и они не должны затирать друг друга. Старые строки без
+    # протокола считаем vless — как и чтение (net_proxy_rows).
     if _cluster_apply_netrows "$NETPROXY_FILE" netproxy '
         NF>=10 && $1 ~ /^[A-Za-z0-9_-]+$/ && $2 ~ /^[A-Za-z0-9._-]+$/ \
         && ($3=="via"||$3=="direct") && ($4=="socks5"||$4=="http") \
         && ($9=="0"||$9=="1") && $10 ~ /^[0-9]+$/ {
-            k=$1"|"$2
-            if (($10+0) > (ts[k]+0)) { ts[k]=$10+0; row[k]=$0 }
+            p = (NF>=11 && $11 != "") ? $11 : "vless"
+            k=$1"|"$2"|"p
+            if (($10+0) > (ts[k]+0)) {
+                ts[k]=$10+0
+                row[k]=(NF>=11 ? $0 : $0"|"p)
+            }
         }
         END { for (k in row) print row[k] }'
     then CLUSTER_NET_CHANGED=1; fi

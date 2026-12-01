@@ -520,37 +520,40 @@ net_link_allowed() {   # user host uri
 }
 
 # ---------- прокси ----------
-# Один «через сервер» на пару пользователь+сервер: он привязан к конкретному
-# протоколу Xray (vless/vlessx/ss/trojan) и показывается под ним. Прямые
-# прокси — отдельные ключи подписки, к серверу не привязаны: их можно добавить
-# много (до NET_PROXY_DIRECT_MAX), наш узел в маршруте не участвует.
+# Свой прокси «через сервер» привязан к конкретному Xray-протоколу. Ключ строки —
+# пользователь+сервер+протокол: под VLESS и под Trojan могут быть разные прокси,
+# и добавление второго не должно затирать первый. Прямые прокси — отдельные ключи
+# подписки, к серверу не привязаны: их можно добавить много (до
+# NET_PROXY_DIRECT_MAX), наш узел в маршруте не участвует.
 
-# Какой протокол Xray на сервере взять по умолчанию для via-прокси.
-_net_proxy_default_proto() {   # host
-    local list p
-    list=$(net_server_protocols "$1")
-    [ -n "$list" ] || return 1
-    [ "$list" = "*" ] && list="$NET_PROTO_SERVER_KEYS"
-    for p in vless vlessx ss trojan; do
-        net_proto_in_list "$p" "$list" && { printf '%s' "$p"; return 0; }
-    done
-    return 1
+# Имя служебного клиента Xray для прокси-ключа. Отдельное от человека: маршрут
+# в прокси включается только для этого email, а обычный ключ остаётся прямым.
+# `~` недопустим в именах пользователей (net_valid_user), поэтому коллизий нет.
+net_proxy_client_name() { printf '%s~proxy' "$1"; }
+
+# Строки via-прокси с нормализованным протоколом. Старые 10-польные строки
+# дополняем протоколом по умолчанию для этого сервера.
+net_proxy_rows() {   # user host
+    local user="$1" host="$2" def
+    [ -s "$NETPROXY_FILE" ] || return 0
+    def=$(_net_proxy_default_proto "$host" 2>/dev/null || echo vless)
+    awk -F'|' -v u="$user" -v h="$host" -v def="$def" '
+        ($1 "")==(u "") && ($2 "")==(h "") && NF>=10 {
+            if (NF < 11 || $11 == "") { $0 = $0 "|" def }
+            print
+        }' "$NETPROXY_FILE" 2>/dev/null
 }
 
-# Строка via-прокси в новом формате: старые 10 полей дополняем протоколом.
+# Одна строка по пользователю+серверу+протоколу.
+net_proxy_row_for() {   # user host proto
+    net_proxy_rows "$1" "$2" | awk -F'|' -v p="$3" '($11 "")==(p ""){print; exit}'
+}
+
+# Первая строка по пользователю+серверу — совместимость со старым кодом.
 net_proxy_row() {   # user host
-    local row n proto
-    row=$(awk -F'|' -v u="$1" -v h="$2" '($1 "")==(u "") && ($2 "")==(h "") {print; exit}' \
-        "$NETPROXY_FILE" 2>/dev/null)
-    [ -n "$row" ] || return 0
-    n=$(awk -F'|' '{print NF}' <<< "$row")
-    if [ "$n" -lt 11 ]; then
-        proto=$(_net_proxy_default_proto "$2" 2>/dev/null)
-        [ -n "$proto" ] || proto=vless
-        row="$row|$proto"
-    fi
-    printf '%s' "$row"
+    net_proxy_rows "$1" "$2" | awk 'NR==1{print; exit}'
 }
+
 net_proxy_proto() {   # user host
     local row; row=$(net_proxy_row "$1" "$2")
     [ -n "$row" ] || return 0
@@ -609,32 +612,60 @@ net_proxy_set() {   # user host mode type phost pport login [enabled] [proto]
         proto=""
     fi
 
-    old=$(net_proxy_row "$user" "$host")
+    old=$(net_proxy_row_for "$user" "$host" "$proto")
     oldpass=$(printf '%s' "$old" | cut -d'|' -f8)
     case "$pass" in
         "") pass="$oldpass" ;;
         "-") pass="" ;;
     esac
     mkdir -p "$DATA_DIR"; touch "$NETPROXY_FILE"
-    sed -i "/^${user}|${host}|/d" "$NETPROXY_FILE" 2>/dev/null
+    # Переписываем только строку этого протокола; прокси под другими
+    # протоколами того же сервера остаются как были.
+    local tmp="${NETPROXY_FILE}.tmp.$$" _u _h _mode _type _phost _pport _login _pass _en _ts _proto replaced=0
+    : > "$tmp"
+    while IFS='|' read -r _u _h _mode _type _phost _pport _login _pass _en _ts _proto; do
+        [ -n "$_proto" ] || _proto=$(_net_proxy_default_proto "$_h" 2>/dev/null || echo vless)
+        if [ "$_u" = "$user" ] && [ "$_h" = "$host" ] && [ "$_proto" = "$proto" ] && [ "$replaced" = 0 ]; then
+            replaced=1
+            continue
+        fi
+        printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
+            "$_u" "$_h" "$_mode" "$_type" "$_phost" "$_pport" "$_login" "$_pass" "$_en" "$_ts" "$_proto" >> "$tmp"
+    done < "$NETPROXY_FILE"
     printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
-        "$user" "$host" "$mode" "$type" "$phost" "$pport" "$login" "$pass" "$enabled" "$(date +%s)" "$proto" >> "$NETPROXY_FILE"
+        "$user" "$host" "$mode" "$type" "$phost" "$pport" "$login" "$pass" "$enabled" "$(date +%s)" "$proto" >> "$tmp"
+    mv -f "$tmp" "$NETPROXY_FILE"
     chmod 600 "$NETPROXY_FILE" 2>/dev/null
     declare -F publish_cluster_netproxy >/dev/null && publish_cluster_netproxy
     declare -F net_proxy_apply_local >/dev/null && net_proxy_apply_local
     return 0
 }
 
-net_proxy_del() {   # user host
+net_proxy_del() {   # user host [proto]
     net_valid_user "$1" || return 1
     net_valid_host "$2" || return 1
-    local proto; proto=$(net_proxy_proto "$1" "$2")
-    [ -n "$proto" ] || proto=vless
+    local user="$1" host="$2" only="${3:-}" proto
     mkdir -p "$DATA_DIR"; touch "$NETPROXY_FILE"
-    sed -i "/^${1}|${2}|/d" "$NETPROXY_FILE" 2>/dev/null
-    # Надгробие, а не удаление: строку без ts сосед вернул бы из своего кэша
-    # (LWW не умеет «нет записи»). Пустой host и enabled=0 — «прокси нет».
-    printf '%s|%s|via|socks5|||||0|%s|%s\n' "$1" "$2" "$(date +%s)" "$proto" >> "$NETPROXY_FILE"
+    local tmp="${NETPROXY_FILE}.tmp.$$" _u _h _mode _type _phost _pport _login _pass _en _ts _proto removed=""
+    : > "$tmp"
+    while IFS='|' read -r _u _h _mode _type _phost _pport _login _pass _en _ts _proto; do
+        [ -n "$_proto" ] || _proto=$(_net_proxy_default_proto "$_h" 2>/dev/null || echo vless)
+        if [ "$_u" = "$user" ] && [ "$_h" = "$host" ] && { [ -z "$only" ] || [ "$_proto" = "$only" ]; }; then
+            removed="${removed:+$removed,}$_proto"
+            continue
+        fi
+        printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
+            "$_u" "$_h" "$_mode" "$_type" "$_phost" "$_pport" "$_login" "$_pass" "$_en" "$_ts" "$_proto" >> "$tmp"
+    done < "$NETPROXY_FILE"
+    mv -f "$tmp" "$NETPROXY_FILE"
+    chmod 600 "$NETPROXY_FILE" 2>/dev/null
+    # Надгробие на каждый снятый протокол: без ts сосед вернул бы строку из кэша.
+    [ -n "$removed" ] || removed="${only:-vless}"
+    local p
+    for p in ${removed//,/ }; do
+        [ -n "$p" ] || continue
+        printf '%s|%s|via|socks5|||||0|%s|%s\n' "$user" "$host" "$(date +%s)" "$p" >> "$NETPROXY_FILE"
+    done
     chmod 600 "$NETPROXY_FILE" 2>/dev/null
     declare -F publish_cluster_netproxy >/dev/null && publish_cluster_netproxy
     declare -F net_proxy_apply_local >/dev/null && net_proxy_apply_local
@@ -746,11 +777,35 @@ net_proxy_direct_del() {   # user id
     return 0
 }
 
-# Прокси этого человека, который применяется НА ЭТОЙ ноде (mode=via).
-net_proxy_local_rows() {   # user
-    local self; self=$(node_host)
-    awk -F'|' -v u="$1" -v h="$self" '($1 "")==(u "") && ($2 "")==(h "") && $3=="via" && $9=="1" {print; exit}' \
-        "$NETPROXY_FILE" 2>/dev/null
+# Прокси, которые применяются НА ЭТОЙ ноде (mode=via, enabled). Печатает все
+# строки — по одной на протокол; без аргумента — по всем пользователям.
+net_proxy_local_rows() {   # [user]
+    local user="${1:-}" self _u srv mode type phost pport login pass en _ts proto
+    local -A def=()
+    self=$(node_host)
+    [ -s "$NETPROXY_FILE" ] || return 0
+    while IFS='|' read -r _u srv mode type phost pport login pass en _ts proto; do
+        [ -n "$user" ] && [ "$_u" != "$user" ] && continue
+        [ "$srv" = "$self" ] || continue
+        [ "$mode" = via ] && [ "$en" = 1 ] || continue
+        [ -n "$phost" ] && [ -n "$pport" ] || continue
+        if [ -z "$proto" ]; then
+            [ -n "${def[$srv]:-}" ] || def[$srv]=$(_net_proxy_default_proto "$srv" 2>/dev/null || echo vless)
+            proto="${def[$srv]}"
+        fi
+        printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
+            "$_u" "$srv" "$mode" "$type" "$phost" "$pport" "$login" "$pass" "$en" "$_ts" "$proto"
+    done < "$NETPROXY_FILE"
+}
+
+# Есть ли у человека включённый via-прокси под этим протоколом (на этой ноде).
+net_proxy_enabled_for() {   # user proto
+    net_proxy_local_rows "$1" | awk -F'|' -v p="$2" '($11 "")==(p ""){f=1} END{exit !f}'
+}
+
+# Есть ли у человека хоть один включённый via-прокси на этой ноде.
+net_proxy_enabled_any() {   # user
+    net_proxy_local_rows "$1" | grep -q .
 }
 
 # Пересобрать конфиг Xray после смены прокси. Без протоколов Xray — no-op.
@@ -943,23 +998,20 @@ _net_url_esc() {
 }
 
 # ---- применение «своего прокси» в конфиге Xray ----
-# Один outbound на пользователя (на этой ноде у него не больше одного via-прокси).
-# Тег детерминированный: пересборка конфига не плодит новые outbounds.
-net_proxy_tag() {   # user -> uproxy-xxxxxxxx
-    printf 'uproxy-%s' "$(printf '%s' "$1" | md5sum | cut -c1-8)"
+# Outbound на каждую пару пользователь+протокол: под VLESS и Trojan могут быть
+# разные прокси. Тег детерминированный: пересборка не плодит новые outbounds.
+net_proxy_tag() {   # user [proto] -> uproxy-xxxxxxxx
+    printf 'uproxy-%s' "$(printf '%s|%s' "$1" "${2:-}" | md5sum | cut -c1-8)"
 }
 
 # Печатает «,{outbound},…» или пусто. Только mode=via на этой ноде.
-# Тег — по паре пользователь+сервер: на сервере у человека один via-маршрут.
 net_proxy_xray_outbounds() {
     [ -s "$NETPROXY_FILE" ] || return 0
-    local self _u srv mode type phost pport login pass en _ts proto tag out=""
-    self=$(node_host)
+    local _u srv mode type phost pport login pass en _ts proto tag out=""
     while IFS='|' read -r _u srv mode type phost pport login pass en _ts proto; do
-        [ "$srv" = "$self" ] || continue
         [ "$mode" = via ] && [ "$en" = 1 ] || continue
         [ -n "$phost" ] && [ -n "$pport" ] || continue
-        tag=$(net_proxy_tag "$_u")
+        tag=$(net_proxy_tag "$_u" "$proto")
         if [ "$type" = http ]; then
             if [ -n "$login" ]; then
                 out+=$(printf ',{"protocol":"http","tag":"%s","settings":{"servers":[{"address":"%s","port":%s,"users":[{"user":"%s","pass":"%s"}]}]}}' \
@@ -977,7 +1029,7 @@ net_proxy_xray_outbounds() {
                     "$tag" "$phost" "$pport")
             fi
         fi
-    done < "$NETPROXY_FILE"
+    done < <(net_proxy_local_rows)
     printf '%s' "$out"
 }
 
@@ -992,28 +1044,21 @@ net_proxy_inbound() {   # proto
     esac
 }
 
-# Правила маршрутизации: трафик конкретного email и протокола — в его outbound.
+# Правила маршрутизации: трафик служебного email и протокола — в его outbound.
 # Идут ПОСЛЕ РФ-правил и ДО глобального прокси, иначе глобальное правило
-# перехватило бы. inboundTag сужает маршрут до выбранного протокола: прокси
-# под VLESS не утаскивает за собой Trojan на том же сервере.
+# перехватило бы. inboundTag сужает маршрут до выбранного протокола.
 net_proxy_xray_rules() {
     [ -s "$NETPROXY_FILE" ] || return 0
-    local self _u srv mode type phost pport _login _pass en _ts proto inbound out=""
-    self=$(node_host)
+    local _u srv mode type phost pport _login _pass en _ts proto inbound out=""
     while IFS='|' read -r _u srv mode type phost pport _login _pass en _ts proto; do
-        [ "$srv" = "$self" ] || continue
         [ "$mode" = via ] && [ "$en" = 1 ] || continue
         [ -n "$phost" ] && [ -n "$pport" ] || continue
         case "$_u" in *[!A-Za-z0-9_-]*) continue ;; esac
         inbound=$(net_proxy_inbound "$proto")
-        if [ -n "$inbound" ]; then
-            out+=$(printf ',{"type":"field","user":["%s"],"inboundTag":["%s"],"outboundTag":"%s"}' \
-                "$_u" "$inbound" "$(net_proxy_tag "$_u")")
-        else
-            out+=$(printf ',{"type":"field","user":["%s"],"outboundTag":"%s"}' \
-                "$_u" "$(net_proxy_tag "$_u")")
-        fi
-    done < "$NETPROXY_FILE"
+        [ -n "$inbound" ] || continue
+        out+=$(printf ',{"type":"field","user":["%s"],"inboundTag":["%s"],"outboundTag":"%s"}' \
+            "$(net_proxy_client_name "$_u")" "$inbound" "$(net_proxy_tag "$_u" "$proto")")
+    done < <(net_proxy_local_rows)
     printf '%s' "$out"
 }
 
@@ -1023,3 +1068,36 @@ net_local_proto_ok() {   # user proto
     declare -F net_proto_allowed >/dev/null 2>&1 || return 0
     net_proto_allowed "$1" "$(node_host)" "$2"
 }
+
+# Дополнительные ключи подписки для via-прокси: по одному на протокол. Ключ
+# ведёт на тот же сервер, но клиент Xray получает служебный email и маршрут
+# через прокси; обычный ключ этого протокола остаётся прямым.
+net_proxy_tag_text() {   # tag -> tag с «> proxy» после имени сервера
+    case "$1" in
+        *' | '*) printf '%s > proxy | %s' "${1%% | *}" "${1#* | }" ;;
+        *) printf '%s > proxy' "$1" ;;
+    esac
+}
+
+net_proxy_sub_links() {   # user pass ip tag
+    local user="$1" pass="$2" ip="$3" tag="$4" _u _srv _mode _type _phost _pport _login _pass _en _ts proto proxy_user proxy_tag
+    declare -F proto_build_vless >/dev/null 2>&1 || return 0
+    [ -s "$NETPROXY_FILE" ] || return 0
+    while IFS='|' read -r _u _srv _mode _type _phost _pport _login _pass _en _ts proto; do
+        [ "$_u" = "$user" ] || continue
+        [ "$_en" = 1 ] || continue
+        [ -n "$proto" ] || continue
+        net_proto_allowed "$user" "$(node_host)" "$proto" || continue
+        proxy_user=$(net_proxy_client_name "$user")
+        proxy_tag=$(net_proxy_tag_text "$tag")
+        case "$proto" in
+            vless)  proto_build_vless  "$proxy_user" "$pass" "$ip" "$proxy_tag" ;;
+            vlessx) proto_build_vlessx "$proxy_user" "$pass" "$ip" "$proxy_tag" ;;
+            ss)     proto_build_ss     "$proxy_user" "$pass" "$ip" "$proxy_tag" ;;
+            trojan) proto_build_trojan "$proxy_user" "$pass" "$ip" "$proxy_tag" ;;
+            *) continue ;;
+        esac
+        echo
+    done < <(net_proxy_local_rows "$user")
+}
+

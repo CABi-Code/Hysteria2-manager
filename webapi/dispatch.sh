@@ -270,12 +270,13 @@ case "$verb" in
         printf 'proxy=ok\n'
         ;;
 
-    net-proxy-del)  # <user> <host>
-        [ $# -eq 2 ] || fail 64 bad_args "net-proxy-del <user> <host>"
+    net-proxy-del)  # <user> <host> [proto]
+        [ $# -eq 2 ] || [ $# -eq 3 ] || fail 64 bad_args "net-proxy-del <user> <host> [proto]"
         valid_user "$1"; valid_server_host "$2"
+        [ $# -eq 3 ] && case "$3" in vless|vlessx|ss|trojan) ;; *) fail 64 bad_protocols "протокол: vless, vlessx, ss или trojan" ;; esac
         db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
         take_lock
-        net_proxy_del "$1" "$2"
+        net_proxy_del "$1" "$2" "${3:-}"
         declare -F regen_user_subscription >/dev/null && regen_user_subscription "$1" >/dev/null 2>&1 || true
         printf 'removed=1\n'
         ;;

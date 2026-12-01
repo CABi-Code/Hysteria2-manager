@@ -152,6 +152,11 @@ build_user_all_links() {
         [ -n "$lp" ] && declare -F proto_user_uris >/dev/null 2>&1 && \
             proto_user_uris "$user" "$lp" "$ip" "$(render_tag "$user")" \
             | awk -v h="$self" '{print h"\t"$0}'
+        # Дополнительные ключи via-прокси: тот же сервер, но отдельный email и
+        # маршрут через прокси. В подписи — «> proxy».
+        [ -n "$lp" ] && declare -F net_proxy_sub_links >/dev/null 2>&1 && \
+            net_proxy_sub_links "$user" "$lp" "$ip" "$(render_tag "$user")" \
+            | awk -v h="$self" '{print h"\t"$0}'
         # Ключи остальных нод кластера из манифестов пиров. Провенанс — имя
         # файла манифеста: это и есть хост ноды, к которой относится ключ.
         if [ -d "$PEERS_DIR" ]; then
@@ -486,6 +491,12 @@ publish_manifest() {
                 [ -n "$_puri" ] || continue
                 printf '%s\t%s\n' "$u" "$_puri" >> "$tmp"
             done < <(proto_user_uris "$u" "$p" "$ip" "$(render_tag "$u")")
+            if declare -F net_proxy_sub_links >/dev/null 2>&1; then
+                while IFS= read -r _puri; do
+                    [ -n "$_puri" ] || continue
+                    printf '%s\t%s\n' "$u" "$_puri" >> "$tmp"
+                done < <(net_proxy_sub_links "$u" "$p" "$ip" "$(render_tag "$u")")
+            fi
         fi
     done < "$USERS_DB"
     mv "$tmp" "$WEBROOT/cluster/manifest"
@@ -531,6 +542,10 @@ regen_user_subscription() {   # user [ip port obfs sni]
                 # Локальные ссылки доп. протоколов этого юзера (VLESS/SS2022/TUIC).
                 [ -n "$lp" ] && declare -F proto_user_uris >/dev/null 2>&1 && \
                     proto_user_uris "$user" "$lp" "$ip" "$(render_tag "$user")" \
+                    | awk -v h="$self" '{print h"\t"$0}'
+                # Дополнительные ключи via-прокси (отдельный email + «> proxy»).
+                [ -n "$lp" ] && declare -F net_proxy_sub_links >/dev/null 2>&1 && \
+                    net_proxy_sub_links "$user" "$lp" "$ip" "$(render_tag "$user")" \
                     | awk -v h="$self" '{print h"\t"$0}'
                 if [ -d "$PEERS_DIR" ]; then
                     [ -d "$PEERS_DIR" ] && for _mf in "$PEERS_DIR"/*.manifest; do
