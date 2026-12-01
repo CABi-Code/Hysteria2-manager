@@ -63,7 +63,7 @@ _health_cert_days() {
 # применяет читатель (health_problems), и поменять их можно, не дожидаясь
 # обновления всех нод.
 health_self() {
-    local down="" l u healed
+    local down="" l u healed _load _cpus _top
     while IFS='|' read -r l u; do
         systemctl is-active --quiet "$u" 2>/dev/null || down="${down:+$down,}$l"
     done < <(health_units)
@@ -73,6 +73,21 @@ health_self() {
     echo "cron=online-sync:$(cron_age online-sync),cluster-sync:$(cron_age cluster-sync),collect:$(cron_age collect)"
     echo "cert_days=$(sub_enabled && _health_cert_days)"
     echo "disk=$(df -P / 2>/dev/null | awk 'NR==2{print $5+0}')"
+    # Перегрузка: при load выше числа ядер пишем, кто её создаёт. Без этого
+    # сосед видит только «load 5.59» и не отличает поток пакетов (ksoftirqd)
+    # от тяжёлого процесса или зависшего крона.
+    _load=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)
+    _cpus=$(nproc 2>/dev/null || echo 1)
+    if [ -n "$_load" ] && awk -v l="$_load" -v c="$_cpus" 'BEGIN{exit !(l+0 > c+0)}'; then
+        _top=$(ps -eo pcpu=,comm= --sort=-pcpu 2>/dev/null \
+            | awk '$2!="ps" && $2!="awk" && $2!="head" && $2!="cut" && $2!="nproc" {
+                       printf "%s%s:%s", (n++?",":""), $2, $1; if (n>=3) exit
+                   }')
+        echo "load=$_load"
+        echo "cpus=$_cpus"
+        echo "top=$_top"
+        echo "procs=$(ps -e --no-headers 2>/dev/null | wc -l)"
+    fi
     healed=$(cat "$DATA_DIR/.health_healed" 2>/dev/null)
     echo "healed=$healed"
 }
