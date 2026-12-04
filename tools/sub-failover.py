@@ -278,7 +278,9 @@ def test_outbound(ob: dict, test_url: str, timeout: int) -> tuple[bool, str]:
                 capture_output=True, text=True, check=False,
             )
             code = (res.stdout or "").strip()
-            if res.returncode == 0 and code in ("200", "204", "301", "302", "307", "308"):
+            # Любой HTTP-ответ — признак того, что туннель несёт трафик. 401/403
+            # от самого API — это успех проверки: значит, запрос до него дошёл.
+            if res.returncode == 0 and code.isdigit() and 100 <= int(code) <= 599:
                 return True, code
             return False, f"http {code or '—'} rc={res.returncode}"
         finally:
@@ -385,7 +387,8 @@ def verify_proxy(port: int, test_url: str, timeout: int) -> bool:
          "--socks5-hostname", f"127.0.0.1:{port}", "--max-time", str(timeout), test_url],
         capture_output=True, text=True, check=False,
     )
-    return res.returncode == 0 and (res.stdout or "").strip() in ("200", "204", "301", "302", "307", "308")
+    code = (res.stdout or "").strip()
+    return res.returncode == 0 and code.isdigit() and 100 <= int(code) <= 599
 
 
 def main() -> int:
