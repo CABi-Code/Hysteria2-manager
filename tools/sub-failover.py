@@ -338,6 +338,28 @@ def nft_apply(hosts: list[str], port: int) -> None:
     if not ips:
         log("nft: ни одного IPv4 у API-хостов; правило не ставлю", err=True)
         return
+    # Не пересоздаём таблицу каждый прогон: удаление/добавление — это окно в
+    # несколько миллисекунд, в которое новый коннект уходит напрямую. Сначала
+    # смотрим, что уже стоит; меняем только набор адресов, цепочку не трогаем.
+    current = subprocess.run(["nft", "list", "table", "ip", "cibpn_ai"],
+                             capture_output=True, text=True, check=False)
+    if current.returncode == 0:
+        m = re.search(r"elements\s*=\s*\{([^}]*)\}", current.stdout, re.S)
+        cur = set(re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", m.group(1))) if m else set()
+        has_rule = f"redirect to :{port}" in current.stdout
+        if cur == ips and has_rule:
+            log(f"nft: без изменений ({len(ips)} адрес(ов))")
+            return
+        if has_rule:
+            subprocess.run(["nft", "flush", "set", "ip", "cibpn_ai", "api_ips"],
+                           capture_output=True, check=False)
+            res = subprocess.run(["nft", "add", "element", "ip", "cibpn_ai", "api_ips",
+                                  "{ " + ", ".join(sorted(ips)) + " }"],
+                                 capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                raise RuntimeError(f"nft: {res.stderr.strip() or 'не применилось'}")
+            log(f"nft: набор обновлён → 127.0.0.1:{port} ({', '.join(sorted(ips))})")
+            return
     body = ",\n        ".join(sorted(ips))
     ruleset = f"""table ip cibpn_ai {{
     set api_ips {{ type ipv4_addr; elements = {{
