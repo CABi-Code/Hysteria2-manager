@@ -12,9 +12,9 @@ sing-box. Так уже запущенный процесс (например, �
 рабочий сервер без перезапуска и без переменных HTTPS_PROXY.
 
 Запуск:
-  sub-failover.py --user claude_server
+  sub-failover.py --user <имя>
   sub-failover.py --url https://node.example.com/sub/TOKEN --dry-run -v
-  sub-failover.py --user claude_server --api-hosts opencode.ai,api.opencode.ai
+  sub-failover.py --user <имя> --api-hosts <api-хост>,<api-хост>
 
 Ключи и токены никуда не печатаются: в лог идут только подписи серверов.
 """
