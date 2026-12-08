@@ -77,7 +77,12 @@ def sub_links_summary(user):
     tokens = [t for t in sub_tokens(user) if sublink_meta(user, t)["kind"] != "deleted"]
     limits = user_limits(user)
     allowed = int(limits.get("devices") or 0)
-    limit = allowed if allowed > 0 else LINK_HARD_MAX
+    if allowed > 0:
+        limit = allowed
+    else:
+        pool = read_kv(data_path("node.conf")).get("POOL_LIMIT", "")
+        pool = int(pool) if pool.isdigit() else 0
+        limit = min(pool, LINK_HARD_MAX) if pool > 0 else LINK_HARD_MAX
     allocated = 0
     family = 0
     for t in tokens:

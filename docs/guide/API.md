@@ -112,7 +112,8 @@ Authorization: Bearer hyk_<40 символов>
 | `GET /v1/users/{name}/footprint` | весь след пользователя на узле (scope: read) | [API-USERS.md](API-USERS.md) |
 | `DELETE /v1/users/{name}/ips` | забыть адреса (scope: users) | [API-USERS.md](API-USERS.md) |
 | `POST /v1/users/{name}/erase` | стереть все следы (scope: users) | [API-USERS.md](API-USERS.md) |
-| `POST /v1/users/{name}/devices` | новая ссылка-устройство (scope: users) | [API-USERS.md](API-USERS.md) |
+| `POST /v1/users/{name}/devices` | новая ссылка-устройство: `devices`, `tg_id`, `kind` (scope: users) | [API-USERS.md](API-USERS.md) |
+| `POST /v1/users/{name}/devices/{token}` | параметры ссылки: `devices`, `tg_id`, `kind` (scope: users) | [API-USERS.md](API-USERS.md) |
 | `DELETE /v1/users/{name}/devices/{token}` | снять ссылку (scope: users) | [API-USERS.md](API-USERS.md) |
 | `GET /v1/users/{name}/subscription` | ссылки доступа (scope: read) | [API-USERS.md](API-USERS.md) |
 | `GET /v1/users/by-telegram/{tg_id}` | статус по Telegram ID (scope: read) | [API-USERS.md](API-USERS.md) |

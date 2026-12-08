@@ -343,11 +343,18 @@ sub_links_used() {   # user
 # Персональный лимит юзера как он записан (0 = «нет персонального»).
 sub_links_quota() { local d; d=$(get_user_devices "$1"); echo "${d:-1}"; }
 
-# Эффективный лимит ссылок: персональный, а при 0 — жёсткий потолок. Без
-# потолка devices=0 означал бы «создавай токены без конца».
+# Эффективный лимит ссылок: персональный, а при 0 — глобальный POOL_LIMIT
+# (если задан) и жёсткий потолок. Без потолка devices=0 означал бы «создавай
+# токены без конца».
 sub_links_allowed() {   # user
-    local d; d=$(sub_links_quota "$1")
-    if [ "${d:-0}" -gt 0 ] 2>/dev/null; then echo "$d"; else echo "${SUB_LINKS_HARD_MAX:-20}"; fi
+    local d pool hard
+    d=$(sub_links_quota "$1")
+    hard="${SUB_LINKS_HARD_MAX:-20}"
+    if [ "${d:-0}" -gt 0 ] 2>/dev/null; then echo "$d"; return; fi
+    pool=0
+    declare -F node_get >/dev/null 2>&1 && pool=$(node_get POOL_LIMIT 2>/dev/null)
+    [[ "$pool" =~ ^[0-9]+$ ]] || pool=0
+    if [ "$pool" -gt 0 ] 2>/dev/null && [ "$pool" -lt "$hard" ]; then echo "$pool"; else echo "$hard"; fi
 }
 
 # Сколько устройств закреплено за ссылками (сумма devices по своим и доп.
