@@ -456,7 +456,10 @@ def devices_payload(user):
     devices = []
     for t in tokens:
         last = seen.get(t) or (seen.get("-") if t == primary else None) or {}
-        lastseen = seen_last.get(t) or (seen_last.get("-") if t == primary else 0)
+        # slotlast.dat пишет id слота, а не токен: у основной это имя юзера,
+        # у доп. — user.<8 hex> (как sub_token_slotid в lib/sub_links.sh).
+        slotid = user if t == primary else f"{user}.{hashlib.sha256(t.encode()).hexdigest()[:8]}"
+        lastseen = seen_last.get(slotid) or 0
         meta = sublink_meta(user, t)
         devices.append({
             "token": t,
