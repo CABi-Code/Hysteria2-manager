@@ -1921,6 +1921,7 @@ cluster_apply_sublinks() {
     mkdir -p "$DATA_DIR" 2>/dev/null
     printf '%s\n' "$merged" > "${SUBLINKS_FILE}.tmp.$BASHPID" \
         && mv "${SUBLINKS_FILE}.tmp.$BASHPID" "$SUBLINKS_FILE" 2>/dev/null || return 0
+    chmod 600 "$SUBLINKS_FILE" 2>/dev/null || true
     write_slotpass_db
     declare -F sub_titles_refresh >/dev/null 2>&1 && sub_titles_refresh
     publish_sublinks >/dev/null 2>&1 || true

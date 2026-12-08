@@ -55,6 +55,9 @@ EOF
 # Права на секреты подписки (читает только менеджер от root).
 secure_sub_files() {
     [ -f "$SUBTOKENS_DB" ] && chmod 600 "$SUBTOKENS_DB" 2>/dev/null || true
+    # В sublinks.dat лежит Telegram ID участника — не даём читать его всем
+    # локальным пользователям.
+    [ -f "$SUBLINKS_FILE" ] && chmod 600 "$SUBLINKS_FILE" 2>/dev/null || true
     [ -f "$CLUSTER_SECRET_FILE" ] && chmod 600 "$CLUSTER_SECRET_FILE" 2>/dev/null || true
 }
 
@@ -283,6 +286,7 @@ sub_link_meta_set() {   # user token devices tg_id kind [ts]
     touch "$SUBLINKS_FILE" 2>/dev/null
     sed -i "/^${user}|${token}|/d" "$SUBLINKS_FILE" 2>/dev/null
     printf '%s|%s|%s|%s|%s|%s\n' "$user" "$token" "$devices" "$tg" "$kind" "$ts" >> "$SUBLINKS_FILE"
+    chmod 600 "$SUBLINKS_FILE" 2>/dev/null || true
     [ -z "${6:-}" ] && declare -F publish_sublinks >/dev/null 2>&1 && publish_sublinks
     return 0
 }
