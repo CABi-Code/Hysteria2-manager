@@ -32,7 +32,7 @@
 | [PROTOCOLS.md](PROTOCOLS.md) | Движки, их API, учёт трафика и онлайна по протоколам | 13 | [CLOSED](PROTOCOLS-CLOSED.md) — 10 |
 | [CLUSTER.md](CLUSTER.md) | Обмен между нодами, жизненный цикл профиля, подписка | 13 | [CLOSED-1](CLUSTER-CLOSED-1.md), [CLOSED-2](CLUSTER-CLOSED-2.md) — 17 |
 | [LIMITS.md](LIMITS.md) | Лимит устройств, жёсткая проверка, анти-абуз, скорость | 5 | [CLOSED](LIMITS-CLOSED.md) — 12 |
-| [LINKS.md](LINKS.md) | Ссылки подписки, `devices` у ссылки, отзыв, семейные ссылки | 2 | — |
+| [LINKS.md](LINKS.md) | Ссылки подписки, `devices` у ссылки, отзыв, семейные ссылки | 2 | 7 |
 | [BILLING.md](BILLING.md) | Оплаты, тарифы, разделение ролей издателя и оператора | 2 | в том же файле — 4 |
 | [OPS.md](OPS.md) | Гонки кронов, отдача данных наружу, мелочи | 17 | [CLOSED-1](OPS-CLOSED-1.md), [CLOSED-2](OPS-CLOSED-2.md) — 28 |
 
