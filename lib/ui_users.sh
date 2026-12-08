@@ -423,7 +423,9 @@ _render_user_action() {
         if [ "$hc" = "1" ]; then echo "  Жёсткая проверка: 🛡 ВКЛ (вручную)"
         elif [ "$hce" = "1" ]; then echo "  Жёсткая проверка: 🛡 ВКЛ (авто, анти-абуз)"
         else echo "  Жёсткая проверка: выкл"; fi
-        echo "  Ссылок подписки: $(sub_tokens_cluster "$user" | grep -c .)"
+        local _su _sq _sl _sa _sf _sfam
+        IFS='|' read -r _su _sq _sl _sa _sf _sfam <<< "$(sub_links_summary "$user")"
+        echo "  Ссылок: $_su (устройств закреплено $_sa/$_sl, свободно $_sf, семейных $_sfam)"
 
         # Трафик и скорость — суммарно по кластеру.
         local ct cs ctx crx cstx csrx

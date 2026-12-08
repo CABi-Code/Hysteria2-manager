@@ -142,12 +142,24 @@ case "$verb" in
         printf 'status=disabled\n'
         ;;
 
-    set-limits)  # <user> <devices> <rate_mbps>  (hardcheck сохраняется текущий)
-        [ $# -eq 3 ] || fail 64 bad_args "set-limits <user> <devices> <rate>"
+    set-limits)  # <user> <devices> <rate_mbps> [set|raise]  (hardcheck сохраняется)
+        [ $# -ge 3 ] && [ $# -le 4 ] || fail 64 bad_args "set-limits <user> <devices> <rate> [set|raise]"
         valid_user "$1"; valid_num "$2"; valid_num "$3"
+        _lmode="${4:-set}"
+        case "$_lmode" in set|raise) ;; *) fail 64 bad_mode "mode: set|raise" ;; esac
         db_user_exists "$1" || is_user_disabled "$1" || fail 2 user_not_found "пользователь не найден"
         take_lock
+        if [ "$_lmode" = "raise" ]; then
+            # Покупка/грант не понижает ручной лимит: берём максимум из
+            # текущего и запрошенного. Понижает только явная продажа (set).
+            _lcur=$(get_user_devices "$1")
+            [ "${_lcur:-0}" -gt "${2:-0}" ] 2>/dev/null && set -- "$1" "$_lcur" "$3" "$4"
+        fi
         set_user_limits "$1" "$2" "$(get_user_hardcheck "$1")" "" "$3" "$(get_user_prefer "$1")" >/dev/null 2>&1
+        # Лимит изменился — в заголовках подписки меняются devices/free, даже
+        # если ни одна ссылка не снята. Без этого кабинет и клиент показывали
+        # бы старые числа до пятиминутного cluster_sync (P-202).
+        declare -F sub_titles_refresh >/dev/null 2>&1 && sub_titles_refresh
         write_authlimits >/dev/null 2>&1 || true
         # Пересобрать kernel-лимит: гарантирует HTB-класс под назначенную скорость
         # (иначе тариф без совпадающего класса игнорируется klimit_reconcile) и
@@ -490,20 +502,50 @@ case "$verb" in
         done < <(build_user_all_links "$1")
         ;;
 
-    link-add)  # <user> → token=… (новая ссылка-устройство; лимит = кол-во устройств)
-        [ $# -eq 1 ] || fail 64 bad_args "link-add <user>"
+    link-add)  # <user> [devices] [tg_id] [kind] → token=… (новая ссылка)
+        [ $# -ge 1 ] && [ $# -le 4 ] || fail 64 bad_args "link-add <user> [devices] [tg_id] [kind]"
         valid_user "$1"
+        _ldev="${2:-1}"; _ltg="${3:-}"; _lkind="${4:-device}"
+        valid_num "$_ldev" || fail 64 bad_devices "devices: целое"
+        [ "$_ldev" -ge 1 ] 2>/dev/null || fail 64 bad_devices "devices: целое ≥ 1"
+        [ -z "$_ltg" ] || valid_num "$_ltg" || fail 64 bad_tg_id "tg_id: целое или пусто"
+        case "$_lkind" in owner|device|family) ;; *) fail 64 bad_kind "kind: owner|device|family" ;; esac
         db_user_exists "$1" || fail 2 user_not_found "пользователь не найден"
         sub_enabled || fail 3 sub_disabled "подписка на ноде не настроена"
         take_lock
-        tok=$(sub_link_add "$1") || fail 3 links_exhausted "лимит ссылок исчерпан (по числу устройств)"
-        [ -n "$tok" ] || fail 3 links_exhausted "лимит ссылок исчерпан (по числу устройств)"
+        tok=$(sub_link_add "$1" "$_ldev" "$_ltg" "$_lkind") \
+            || fail 3 links_exhausted "нет свободных устройств для новой ссылки"
+        [ -n "$tok" ] || fail 3 links_exhausted "нет свободных устройств для новой ссылки"
         # Только этот юзер: полный sub_refresh перебирает всех и занимает
         # десятки секунд, а кнопке в мини-аппе надо ответить сразу.
         regen_user_subscription "$1" >/dev/null 2>&1 || true
         publish_subtokens >/dev/null 2>&1 || true
-        write_sub_titles >/dev/null 2>&1 && systemctl reload caddy >/dev/null 2>&1 || true
+        sub_titles_refresh
+        declare -F cluster_nudge_peers >/dev/null 2>&1 && cluster_nudge_peers
         printf 'token=%s\n' "$tok"
+        ;;
+
+    link-set)  # <user> <token> [devices] [tg_id] [kind] — параметры ссылки
+        [ $# -ge 2 ] && [ $# -le 5 ] || fail 64 bad_args "link-set <user> <token> [devices] [tg_id] [kind]"
+        valid_user "$1"; valid_token "$2" || fail 64 bad_token "token: латиница/цифры/_-"
+        _ldev="${3:-}"; _ltg="${4:-}"; _lkind="${5:-}"
+        if [ -n "$_ldev" ]; then
+            valid_num "$_ldev" || fail 64 bad_devices "devices: целое"
+            [ "$_ldev" -ge 1 ] 2>/dev/null || fail 64 bad_devices "devices: целое ≥ 1"
+        fi
+        [ -z "$_ltg" ] || valid_num "$_ltg" || fail 64 bad_tg_id "tg_id: целое или пусто"
+        if [ -n "$_lkind" ]; then
+            case "$_lkind" in owner|device|family) ;; *) fail 64 bad_kind "kind: owner|device|family" ;; esac
+        fi
+        db_user_exists "$1" || fail 2 user_not_found "пользователь не найден"
+        take_lock
+        sub_link_set_meta "$1" "$2" "$_ldev" "$_ltg" "$_lkind" \
+            || fail 3 links_exhausted "не влезает в свободные устройства или ссылка не найдена"
+        write_slotpass_db >/dev/null 2>&1 || true
+        publish_subtokens >/dev/null 2>&1 || true
+        sub_titles_refresh
+        declare -F cluster_nudge_peers >/dev/null 2>&1 && cluster_nudge_peers
+        printf 'token=%s\n' "$2"
         ;;
 
     ips-forget)  # <user> — забыть адреса старше активного окна (просьба самого юзера)
@@ -543,7 +585,7 @@ case "$verb" in
 
     link-del)  # <user> <token> (основную ссылку снять нельзя)
         [ $# -eq 2 ] || fail 64 bad_args "link-del <user> <token>"
-        valid_user "$1"
+        valid_user "$1"; valid_token "$2" || fail 64 bad_token "token: латиница/цифры/_-"
         db_user_exists "$1" || fail 2 user_not_found "пользователь не найден"
         take_lock
         sub_link_remove "$1" "$2"
@@ -554,7 +596,8 @@ case "$verb" in
         esac
         regen_user_subscription "$1" >/dev/null 2>&1 || true
         publish_subtokens >/dev/null 2>&1 || true
-        write_sub_titles >/dev/null 2>&1 && systemctl reload caddy >/dev/null 2>&1 || true
+        sub_titles_refresh
+        declare -F cluster_nudge_peers >/dev/null 2>&1 && cluster_nudge_peers
         printf 'removed=%s\n' "$2"
         ;;
 

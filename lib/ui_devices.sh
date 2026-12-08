@@ -41,14 +41,21 @@ user_devices_menu() {
         fi
         echo ""
         if sub_enabled; then
-            echo "  🔗 Ссылки подписки (IP за 7 дней — уникальные скачивания):"
+            local _su _sq _sl _sa _sf _sfam
+            IFS='|' read -r _su _sq _sl _sa _sf _sfam <<< "$(sub_links_summary "$user")"
+            echo "  🔗 Ссылки подписки: $_su · устройств закреплено: $_sa/$_sl · свободно: $_sf · семейных: $_sfam"
             local -a LINK_TOKENS=(); local li=0 tok primary
             primary=$(sub_token_for "$user")
             while IFS= read -r tok; do
                 [ -n "$tok" ] || continue
                 li=$((li+1)); LINK_TOKENS[$li]="$tok"
-                local mark=""; [ "$tok" = "$primary" ] && mark=" (основная)"
-                printf "    %d. …%s%s  ·  IP/нед: %s\n" "$li" "${tok: -8}" "$mark" "$(link_week_ip_count "$tok")"
+                local mark="" _m _ldev _ltg _lkind
+                [ "$tok" = "$primary" ] && mark=" (основная)"
+                _m=$(sub_link_meta_get "$user" "$tok")
+                IFS='|' read -r _ldev _ltg _lkind _ <<< "$_m"
+                printf "    %d. …%s%s  ·  устройств: %s%s  ·  IP/нед: %s\n" \
+                    "$li" "${tok: -8}" "$mark" "${_ldev:-1}" \
+                    "$([ -n "$_ltg" ] && echo " · tg $_ltg")" "$(link_week_ip_count "$tok")"
             done < <(sub_tokens_all "$user")
             [ "$li" -eq 0 ] && echo "    (нет — будет создана основная)"
             echo ""
@@ -60,9 +67,10 @@ user_devices_menu() {
         echo "  5. ✂  Прервать сессию на ЭТОЙ ноде (кик)"
         echo "  9. 🚀 Тариф скорости (100 / 200 / 500 / свой / выкл)"
         if sub_enabled; then
-            echo "  6. 🔗 Получить новую доп. ссылку подписки"
+            echo "  6. 🔗 Получить новую доп. ссылку (1 устройство)"
             echo "  7. 🗑  Удалить доп. ссылку подписки"
             echo "  8. 🔄 Получить синхронизацию (локально)"
+            echo " 10. 🔢 Изменить число устройств у ссылки"
         fi
         echo "  0. ↩  Назад"
         echo ""
@@ -131,6 +139,30 @@ user_devices_menu() {
                 fi
                 pause ;;
             8) sub_enabled && cluster_sync_now; pause ;;
+            10)
+                if sub_enabled; then
+                    if [ "${#LINK_TOKENS[@]}" -eq 0 ]; then
+                        echo "  Ссылок нет."
+                    else
+                        local dsel nd
+                        ask dsel "  Номер ссылки: "
+                        if [[ "$dsel" =~ ^[0-9]+$ ]] && [ -n "${LINK_TOKENS[$dsel]:-}" ]; then
+                            ask nd "  Сколько устройств закрепить (1…свободно): "
+                            if [[ "$nd" =~ ^[0-9]+$ ]] && [ "$nd" -ge 1 ]; then
+                                if sub_link_set_devices "$user" "${LINK_TOKENS[$dsel]}" "$nd"; then
+                                    sub_refresh "$user"
+                                    sub_titles_refresh
+                                    echo "  ✅ Ссылка …${LINK_TOKENS[$dsel]: -8}: $nd устройств."
+                                    declare -F publish_cluster_userlimits >/dev/null && publish_cluster_userlimits
+                                    offer_sync
+                                else
+                                    echo "  ❌ Не влезает в свободные устройства."
+                                fi
+                            else echo "  ❌ Нужно число ≥ 1."; fi
+                        else echo "  ❌ Неверный номер."; fi
+                    fi
+                fi
+                pause ;;
             9)
                 echo ""
                 echo "  Текущий тариф: $([ "$rate" -gt 0 ] 2>/dev/null && echo "${rate} Мбит/с" || echo "нет (глобальный лимит)")"

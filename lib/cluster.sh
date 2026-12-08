@@ -422,6 +422,16 @@ _peer_section_filter() {   # раздел ; stdin -> stdout
             awk -F: 'NF==2 && $1 ~ /^[A-Za-z0-9_-]+$/ && length($1) <= 64 \
                      && $2 ~ /^[A-Za-z0-9_-]+$/ && length($2) >= 16 && length($2) <= 128'
             return ;;
+        sublinks)
+            # user|token|devices|tg_id|kind|ts — token становится ключом
+            # сравнения и не путём файла, но форму проверяем как у subtokens.
+            awk -F'|' 'NF>=6 && $1 ~ /^[A-Za-z0-9_-]+$/ && length($1) <= 64 \
+                       && $2 ~ /^[A-Za-z0-9_-]+$/ && length($2) >= 16 && length($2) <= 128 \
+                       && $3 ~ /^[0-9]+$/ && ($3+0) <= 1000 \
+                       && ($4 == "" || $4 ~ /^[0-9]+$/) \
+                       && $5 ~ /^(owner|device|family|deleted)$/ \
+                       && $6 ~ /^[0-9]+$/' 
+            return ;;
         *) cat; return ;;                     # не про профили: разбирает читатель
     esac
     awk -F"$fs" -v c="$col" -v max="$max" -v e="$empty" -v h="$hash" '
@@ -826,11 +836,12 @@ cluster_join() {   # token
 }
 
 # Метки разделов данных для подробного лога синхронизации. Порядок = порядок опроса.
-CLUSTER_SYNC_SECTIONS="manifest subtokens roster state erase pwreset ipforget nodeinfo freeplan freeplanoff ips expiry settings userlimits serveraccess netaccess netprofile netslots netproxy netproxydirect netorder subips abuse tgbind version protocols updatereq demos netday health"
+CLUSTER_SYNC_SECTIONS="manifest subtokens sublinks roster state erase pwreset ipforget nodeinfo freeplan freeplanoff ips expiry settings userlimits serveraccess netaccess netprofile netslots netproxy netproxydirect netorder subips abuse tgbind version protocols updatereq demos netday health"
 _section_label() {
     case "$1" in
         manifest)   echo "ключи" ;;
         subtokens)  echo "токены подписки" ;;
+        sublinks)   echo "параметры ссылок (устройства/Telegram)" ;;
         roster)     echo "реестр юзеров" ;;
         state)      echo "состояния (вкл/выкл/удал.)" ;;
         erase)      echo "забвение (стёртые)" ;;
@@ -1006,6 +1017,7 @@ cluster_sync() {
     cluster_apply_expiry     # подтянуть единый срок действия по кластеру
     cluster_apply_settings   # подтянуть общее оформление подписки
     cluster_apply_userlimits # подтянуть персональные лимиты устройств
+    cluster_apply_sublinks   # параметры ссылок: devices/tg_id/kind
     cluster_apply_netaccess  # разрешения админа по серверам/протоколам
     cluster_apply_netprofile # выбор клиента
     cluster_apply_netslots   # число слотов серверов
@@ -1884,6 +1896,35 @@ cluster_apply_userlimits() {
         # правила (без этого пришедший тариф игнорируется на ноде-приёмнике).
         declare -F klimit_apply >/dev/null 2>&1 && klimit_apply "$(klimit_down)" "$(klimit_up)" >/dev/null 2>&1 || true
     fi
+}
+
+# Параметры ссылок (devices/tg_id/kind) — LWW по (user,token). Нода, где
+# ссылку выдали или изменили, публикует строку; остальные применяют. Без этого
+# сосед не знает, сколько устройств закреплено за ссылкой, и его auth-скрипт
+# считал бы все ссылки односессионными.
+cluster_apply_sublinks() {
+    sub_enabled || return 0
+    local merged cur new
+    merged=$(
+        { [ -f "$SUBLINKS_FILE" ] && cat "$SUBLINKS_FILE"
+          [ -d "$PEERS_DIR" ] && cat "$PEERS_DIR"/*.sublinks 2>/dev/null; } \
+        | awk -F'|' 'NF>=6 && $1!="" && $2!="" {
+                k=$1"|"$2
+                if (($6+0) > (ts[k]+0)) { ts[k]=$6; line[k]=$0 }
+            }
+            END { for (k in line) print line[k] }'
+    )
+    [ -n "$merged" ] || return 0
+    cur=$( [ -f "$SUBLINKS_FILE" ] && sort "$SUBLINKS_FILE" 2>/dev/null )
+    new=$(printf '%s\n' "$merged" | sort)
+    [ "$cur" = "$new" ] && return 0
+    mkdir -p "$DATA_DIR" 2>/dev/null
+    printf '%s\n' "$merged" > "${SUBLINKS_FILE}.tmp.$BASHPID" \
+        && mv "${SUBLINKS_FILE}.tmp.$BASHPID" "$SUBLINKS_FILE" 2>/dev/null || return 0
+    write_slotpass_db
+    declare -F sub_titles_refresh >/dev/null 2>&1 && sub_titles_refresh
+    publish_sublinks >/dev/null 2>&1 || true
+    return 0
 }
 
 # ---- Синхронизация ПРИВЯЗОК Telegram ↔ пользователь ----

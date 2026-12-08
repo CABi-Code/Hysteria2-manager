@@ -202,10 +202,100 @@ sub_token_for() {
         token=$(pwgen -s 40 1)
         printf '%s:%s\n' "$user" "$token" >> "$SUBTOKENS_DB"
         secure_sub_files
+        sub_link_meta_ensure "$user" "$token" 1 "" owner
+    else
+        # У старых профилей метаданных ещё нет — заводим строку основной
+        # ссылки лениво, не перезаписывая уже изменённые параметры.
+        sub_link_meta_ensure "$user" "$token" 1 "" owner
     fi
     printf '%s' "$token"
 }
 sub_token_remove() { sed -i "/^${1}:/d" "$SUBTOKENS_DB" 2>/dev/null; }
+
+# ---- Параметры ссылки: devices, tg_id, kind --------------------------------
+# Строка «user|token|devices|tg_id|kind|ts». Файл отдельный от subtokens.db:
+# формат «user:token» читают все ноды, Web API и Caddy-сниппет, и добавлять в
+# него поля значило бы чинить полтора десятка разборов ради одной фичи.
+#
+# devices — сколько устройств закреплено за ссылкой (1 по умолчанию). Это НЕ
+# замена общему лимиту юзера: сумма по ссылкам не может превысить его. Так
+# «одна ссылка = одно устройство» остаётся правилом по умолчанию, но семье
+# можно выдать ссылку на два аппарата, не заводя вторую.
+# tg_id — кому ссылка выдана (пусто — никому); kind — owner|device|family.
+# ts — LWW для кластера; deleted — tombstone, чтобы снятая ссылка не воскресла
+# из кэша соседа.
+
+sub_link_meta_line() {   # user token -> строка или пусто
+    [ -f "$SUBLINKS_FILE" ] || return 0
+    awk -F'|' -v u="$1" -v t="$2" '($1 "")==(u "") && ($2 "")==(t ""){print; exit}' "$SUBLINKS_FILE" 2>/dev/null
+}
+
+# user token -> devices|tg_id|kind|ts (по умолчанию 1||device|0)
+sub_link_meta_get() {
+    local line d tg k ts
+    line=$(sub_link_meta_line "$1" "$2")
+    if [ -n "$line" ]; then
+        IFS='|' read -r _ _ d tg k ts <<< "$line"
+        printf '%s|%s|%s|%s' "${d:-1}" "${tg:-}" "${k:-device}" "${ts:-0}"
+    else
+        printf '1||device|0'
+    fi
+}
+
+sub_link_devices() {
+    local m; m=$(sub_link_meta_get "$1" "$2")
+    IFS='|' read -r d _ <<< "$m"
+    [[ "$d" =~ ^[0-9]+$ ]] && [ "$d" -ge 1 ] && printf '%s' "$d" || printf '1'
+}
+
+sub_link_tg_id() {
+    local m; m=$(sub_link_meta_get "$1" "$2")
+    IFS='|' read -r _ tg _ <<< "$m"
+    printf '%s' "$tg"
+}
+
+sub_link_kind() {
+    local m; m=$(sub_link_meta_get "$1" "$2")
+    IFS='|' read -r _ _ k _ <<< "$m"
+    printf '%s' "${k:-device}"
+}
+
+# Записать параметры. Пустой ts = наша правка (сейчас + публикация).
+sub_link_meta_set() {   # user token devices tg_id kind [ts]
+    local user="$1" token="$2" devices="$3" tg="$4" kind="$5" ts="${6:-}"
+    [[ "$devices" =~ ^[0-9]+$ ]] && [ "$devices" -ge 1 ] || devices=1
+    [[ "$tg" =~ ^[0-9]+$ ]] || tg=""
+    case "$kind" in owner|device|family|deleted) ;; *) kind=device ;; esac
+    [ -n "$token" ] || return 1
+    if [ -z "$ts" ]; then
+        ts=$(date +%s)
+        # Не даём локальной правке проиграть более свежей записи пира при
+        # расхождении часов: ts = max(сейчас, известный максимум+1).
+        local max
+        max=$( { [ -f "$SUBLINKS_FILE" ] && awk -F'|' -v u="$user" -v t="$token" \
+                  '($1 "")==(u "") && ($2 "")==(t ""){print $6; exit}' "$SUBLINKS_FILE"
+                [ -d "$PEERS_DIR" ] && awk -F'|' -v u="$user" -v t="$token" \
+                  '($1 "")==(u "") && ($2 "")==(t ""){print $6; exit}' "$PEERS_DIR"/*.sublinks 2>/dev/null
+              } | awk 'BEGIN{m=0} /^[0-9]+$/ && $1+0>m{m=$1+0} END{print m+0}' )
+        [ "${max:-0}" -ge "$ts" ] 2>/dev/null && ts=$((max + 1))
+    fi
+    mkdir -p "$DATA_DIR" 2>/dev/null
+    touch "$SUBLINKS_FILE" 2>/dev/null
+    sed -i "/^${user}|${token}|/d" "$SUBLINKS_FILE" 2>/dev/null
+    printf '%s|%s|%s|%s|%s|%s\n' "$user" "$token" "$devices" "$tg" "$kind" "$ts" >> "$SUBLINKS_FILE"
+    [ -z "${6:-}" ] && declare -F publish_sublinks >/dev/null 2>&1 && publish_sublinks
+    return 0
+}
+
+# Гарантировать строку параметров, не затирая уже существующую.
+sub_link_meta_ensure() {   # user token [devices] [tg_id] [kind]
+    [ -n "$(sub_link_meta_line "$1" "$2")" ] && return 0
+    sub_link_meta_set "$1" "$2" "${3:-1}" "${4:-}" "${5:-device}"
+}
+
+sub_link_meta_del() {   # user token [ts]
+    sub_link_meta_set "$1" "$2" 1 "" deleted "${3:-}"
+}
 
 # ---- Несколько ссылок подписки на юзера (по одной на устройство/человека) ----
 # У юзера может быть несколько токенов (строк «user:token» в SUBTOKENS_DB) — все
@@ -241,11 +331,60 @@ sub_peer_extra_tokens() {   # user
 # Сколько ссылок-устройств у юзера занято: свои (основная + доп.) плюс доп.
 # ссылки, выданные другими нодами.
 sub_links_used() {   # user
-    { sub_tokens_all "$1"; sub_peer_extra_tokens "$1"; } | grep -c .
+    local tok n=0
+    while IFS= read -r tok; do
+        [ -n "$tok" ] || continue
+        [ "$(sub_link_kind "$1" "$tok")" = "deleted" ] && continue
+        n=$((n + 1))
+    done < <({ sub_tokens_all "$1"; sub_peer_extra_tokens "$1"; })
+    echo "$n"
 }
 
-# Сколько ссылок разрешено юзеру = его кол-во устройств (0/∞ → без ограничения).
-sub_links_allowed() { local d; d=$(get_user_devices "$1"); echo "${d:-1}"; }
+# Персональный лимит юзера как он записан (0 = «нет персонального»).
+sub_links_quota() { local d; d=$(get_user_devices "$1"); echo "${d:-1}"; }
+
+# Эффективный лимит ссылок: персональный, а при 0 — жёсткий потолок. Без
+# потолка devices=0 означал бы «создавай токены без конца».
+sub_links_allowed() {   # user
+    local d; d=$(sub_links_quota "$1")
+    if [ "${d:-0}" -gt 0 ] 2>/dev/null; then echo "$d"; else echo "${SUB_LINKS_HARD_MAX:-20}"; fi
+}
+
+# Сколько устройств закреплено за ссылками (сумма devices по своим и доп.
+# ссылкам пиров). Основные токены пиров в счёт не идут — это копии подписки.
+sub_links_allocated() {   # user
+    local tok sum=0
+    while IFS= read -r tok; do
+        [ -n "$tok" ] || continue
+        [ "$(sub_link_kind "$1" "$tok")" = "deleted" ] && continue
+        sum=$((sum + $(sub_link_devices "$1" "$tok")))
+    done < <({ sub_tokens_all "$1"; sub_peer_extra_tokens "$1"; } | sort -u)
+    echo "$sum"
+}
+
+sub_links_family() {   # user -> сколько ссылок с участником/семейных
+    local tok n=0 tg k
+    while IFS= read -r tok; do
+        [ -n "$tok" ] || continue
+        k=$(sub_link_kind "$1" "$tok"); tg=$(sub_link_tg_id "$1" "$tok")
+        [ "$k" = "family" ] || [ -n "$tg" ] && n=$((n + 1))
+    done < <({ sub_tokens_all "$1"; sub_peer_extra_tokens "$1"; } | sort -u)
+    echo "$n"
+}
+
+# Одна сводка для TUI, API и заголовков подписки:
+#   used|quota|limit|allocated|free|family
+# quota — как записано (0 = без персонального), limit — эффективный потолок.
+sub_links_summary() {   # user
+    local used quota limit allocated free family
+    used=$(sub_links_used "$1")
+    quota=$(sub_links_quota "$1")
+    limit=$(sub_links_allowed "$1")
+    allocated=$(sub_links_allocated "$1")
+    free=$((limit - allocated)); [ "$free" -lt 0 ] && free=0
+    family=$(sub_links_family "$1")
+    printf '%s|%s|%s|%s|%s|%s' "$used" "$quota" "$limit" "$allocated" "$free" "$family"
+}
 
 # ---- Слоты: у каждой доп. ссылки свой пароль (docs/design/SLOTS) ----
 # Устройство опознаётся по КРЕДУ, а не по адресу: за домашним NAT адрес один на
@@ -282,21 +421,28 @@ sub_token_slotid() {   # user token -> «user.xxxxxxxx»
     printf '%s.%s' "$user" "$h"
 }
 
-# Справочник паролей слотов для скрипта аутентификации: «user|пароль|токен|id».
+# Справочник паролей слотов для скрипта аутентификации:
+#   «user|пароль|токен|id|max_sessions».
 # Берём ВСЕ токены юзера по кластеру, включая свой основной: пароль слота обязан
 # приниматься на ЛЮБОЙ ноде. В подписке слота лежат ключи всех нод, и если бы
 # нода принимала только «свои» токены, устройство подключилось бы к одной ноде и
 # получило отказ на остальных. Все ноды считают пароль из одних и тех же данных
 # (пароль юзера + токен, оба синхронны), поэтому таблицы совпадают без обмена.
+# max_sessions — сколько устройств закреплено за ссылкой; auth сравнивает с ним
+# живые сессии, когда на ноде включён SLOT_REJECT. Пустое поле = 1.
 write_slotpass_db() {
-    local tmp="${SLOTPASS_DB}.tmp.$BASHPID" user token owner group
+    local tmp="${SLOTPASS_DB}.tmp.$BASHPID" user token owner group maxs
     : > "$tmp" 2>/dev/null || return 0
     while IFS= read -r user; do
         [ -n "$user" ] || continue
         while IFS= read -r token; do
             [ -n "$token" ] || continue
-            printf '%s|%s|%s|%s\n' "$user" "$(sub_token_password "$user" "$token")" \
-                "$token" "$(sub_token_slotid "$user" "$token")" >> "$tmp"
+            # Tombstone сильнее кэша subtokens соседа: снятая ссылка не должна
+            # приниматься, даже если её токен ещё лежит в чужом файле.
+            [ "$(sub_link_kind "$user" "$token")" = "deleted" ] && continue
+            maxs=$(sub_link_devices "$user" "$token")
+            printf '%s|%s|%s|%s|%s\n' "$user" "$(sub_token_password "$user" "$token")" \
+                "$token" "$(sub_token_slotid "$user" "$token")" "${maxs:-1}" >> "$tmp"
         done < <(sub_tokens_cluster "$user")
     done < <(cut -d: -f1 "$USERS_DB" 2>/dev/null | grep -v '^$' | sort -u)
     mv "$tmp" "$SLOTPASS_DB" 2>/dev/null || { rm -f "$tmp"; return 0; }
@@ -309,30 +455,65 @@ write_slotpass_db() {
 }
 
 # Создать новую доп. ссылку (токен). Печатает новый токен или пусто при отказе.
-# Соблюдает лимит: число ссылок по кластеру не должно превышать кол-во устройств.
-sub_link_add() {   # user -> token | ""
-    local user="$1" allowed have token
+# devices — сколько устройств закрепить (по умолчанию 1); сумма по ссылкам не
+# может превысить эффективный лимит юзера.
+sub_link_add() {   # user [devices] [tg_id] [kind] -> token | ""
+    local user="$1" devices="${2:-1}" tg="${3:-}" kind="${4:-device}"
+    local allowed allocated token
+    [[ "$devices" =~ ^[0-9]+$ ]] && [ "$devices" -ge 1 ] || devices=1
+    [[ "$tg" =~ ^[0-9]+$ ]] || tg=""
+    case "$kind" in owner|device|family) ;; *) kind=device ;; esac
+    [ -n "$tg" ] && [ "$kind" = "device" ] && kind=family
     sub_token_for "$user" >/dev/null           # гарантируем основной токен
     allowed=$(sub_links_allowed "$user")
-    have=$(sub_links_used "$user")
-    if [ "${allowed:-0}" -gt 0 ] 2>/dev/null && [ "${have:-0}" -ge "$allowed" ]; then
-        return 1                               # лимит ссылок исчерпан
+    allocated=$(sub_links_allocated "$user")
+    if [ $((allocated + devices)) -gt "${allowed:-0}" ] 2>/dev/null; then
+        return 1                               # нет свободных устройств
     fi
     token=$(pwgen -s 40 1)
     printf '%s:%s\n' "$user" "$token" >> "$SUBTOKENS_DB"
     secure_sub_files
+    sub_link_meta_set "$user" "$token" "$devices" "$tg" "$kind"
     write_slotpass_db      # пароль новой ссылки должен работать сразу
     printf '%s' "$token"
 }
+
+# Изменить параметры существующей ссылки. Основную не удаляем, но её devices
+# менять можно: это единственный способ отдать владельцу два своих аппарата.
+sub_link_set_meta() {   # user token [devices] [tg_id] [kind]
+    local user="$1" token="$2" devices="${3:-}" tg="${4:-}" kind="${5:-}"
+    [ -n "$token" ] || return 1
+    sub_tokens_all "$user" | grep -qxF "$token" || return 1
+    local old m
+    m=$(sub_link_meta_get "$user" "$token")
+    IFS='|' read -r old _ _ _ <<< "$m"
+    [ -n "$devices" ] || devices="$old"
+    [[ "$devices" =~ ^[0-9]+$ ]] && [ "$devices" -ge 1 ] || return 1
+    [ -n "$tg" ] || tg=$(sub_link_tg_id "$user" "$token")
+    [ -n "$kind" ] || kind=$(sub_link_kind "$user" "$token")
+    local allowed allocated
+    allowed=$(sub_links_allowed "$user")
+    allocated=$(sub_links_allocated "$user")
+    if [ $((allocated - old + devices)) -gt "${allowed:-0}" ] 2>/dev/null; then
+        return 1                               # не влезает в свободные устройства
+    fi
+    sub_link_meta_set "$user" "$token" "$devices" "$tg" "$kind"
+    write_slotpass_db
+    return 0
+}
+
+sub_link_set_devices() { sub_link_set_meta "$1" "$2" "$3" "" ""; }
 
 # Удалить конкретную ссылку (токен) юзера. Основной (первый) токен не удаляем,
 # чтобы у юзера всегда оставалась рабочая подписка.
 sub_link_remove() {   # user token
     local user="$1" token="$2" primary
+    valid_token "$token" 2>/dev/null || return 1
     primary=$(sub_token_for "$user")
     [ "$token" = "$primary" ] && return 2      # основной токен не трогаем
     sub_tokens_all "$user" | grep -qxF "$token" || return 1
     sed -i "/^${user}:${token}\$/d" "$SUBTOKENS_DB" 2>/dev/null
+    sub_link_meta_del "$user" "$token"
     rm -f "$WEBROOT/sub/$token" 2>/dev/null
     secure_sub_files
     return 0
@@ -348,19 +529,48 @@ sub_link_remove() {   # user token
 # (человек остаётся без подписки), чужие принадлежат выдавшей их ноде — она
 # подрежет их у себя, когда до неё дойдёт новый лимит (запись лимита кластерная).
 sub_links_prune() {   # user -> сколько ссылок снято
-    local user="$1" allowed tok gone=0
-    allowed=$(sub_links_allowed "$user")
-    [ "${allowed:-0}" -gt 0 ] 2>/dev/null || { echo 0; return 0; }   # 0 = без лимита
-    while [ "$(sub_links_used "$user")" -gt "$allowed" ]; do
+    local user="$1" limit allocated tok primary devices excess changed=0 gone=0
+    limit=$(sub_links_allowed "$user")
+    [ "${limit:-0}" -gt 0 ] 2>/dev/null || { echo 0; return 0; }
+    primary=$(sub_token_for "$user")
+    allocated=$(sub_links_allocated "$user")
+    # Сначала ужимаем devices у самых новых доп. ссылок: сохранить ссылку
+    # (и семейную привязку) лучше, чем удалить её целиком.
+    while [ "$allocated" -gt "$limit" ]; do
+        excess=$((allocated - limit))
+        tok=""
+        while IFS= read -r t; do
+            [ "$t" = "$primary" ] && continue
+            devices=$(sub_link_devices "$user" "$t")
+            if [ "$devices" -gt 1 ]; then
+                local newd=$((devices - excess)); [ "$newd" -lt 1 ] && newd=1
+                sub_link_set_devices "$user" "$t" "$newd" >/dev/null 2>&1 && { changed=1; break; }
+            fi
+        done < <(sub_tokens_all "$user" | tac 2>/dev/null || sub_tokens_all "$user")
+        [ "$changed" = 1 ] && { allocated=$(sub_links_allocated "$user"); continue; }
+        # Ужать нечего — снимаем самую новую доп. ссылку. Основную не трогаем.
         tok=$(sub_tokens_all "$user" | tail -n1)
-        [ -n "$tok" ] || break
-        sub_link_remove "$user" "$tok" || break     # 2 = дошли до основного, резать нечего
-        gone=$((gone + 1))
+        [ -n "$tok" ] && [ "$tok" != "$primary" ] || break
+        sub_link_remove "$user" "$tok" || break
+        gone=$((gone + 1)); changed=1
+        allocated=$(sub_links_allocated "$user")
     done
+    # Если осталась только основная и она больше лимита — ужимаем её.
+    allocated=$(sub_links_allocated "$user")
+    if [ "$allocated" -gt "$limit" ]; then
+        devices=$(sub_link_devices "$user" "$primary")
+        [ "$devices" -gt "$limit" ] && sub_link_set_devices "$user" "$primary" "$limit" >/dev/null 2>&1 && changed=1
+    fi
     # Пароль слота обязан умереть вместе со ссылкой: файл подписки уже удалён,
     # но у устройства ключ давно сохранён локально, и пускает его именно этот
     # справочник. Ждать общего sub_refresh нельзя — это ещё минута доступа.
-    [ "$gone" -gt 0 ] && write_slotpass_db
+    if [ "$changed" = 1 ]; then
+        write_slotpass_db
+        declare -F publish_subtokens >/dev/null 2>&1 && publish_subtokens
+        declare -F publish_sublinks >/dev/null 2>&1 && publish_sublinks
+        declare -F sub_titles_refresh >/dev/null 2>&1 && sub_titles_refresh
+        declare -F cluster_nudge_peers >/dev/null 2>&1 && cluster_nudge_peers
+    fi
     echo "$gone"
 }
 
@@ -711,9 +921,26 @@ regen_subscriptions() {
 
 # Публикует токены подписки для остальных нод (за X-Cluster-Auth).
 publish_subtokens() {
-    sub_enabled || return 0
+    # В тестах/частичных наборах sub_enabled может быть не объявлен — тогда не
+    # отказываем: файлы всё равно нужны вызывающему. В бою выключенная
+    # подписка означает «ничего не публикуем».
+    if declare -F sub_enabled >/dev/null 2>&1 && ! sub_enabled; then return 0; fi
     mkdir -p "$WEBROOT/cluster"
     cp -f "$SUBTOKENS_DB" "$WEBROOT/cluster/subtokens" 2>/dev/null || true
+    # Параметры ссылок (devices/tg_id/kind) едут рядом: без них сосед не знает,
+    # сколько устройств закреплено за ссылкой и кому она выдана.
+    publish_sublinks
+    secure_web_files
+}
+
+# Публикует параметры ссылок. Отдельный раздел, чтобы сосед не пересобирал
+# подписки из-за смены одного tg_id, но видел per-link лимиты.
+publish_sublinks() {
+    if declare -F sub_enabled >/dev/null 2>&1 && ! sub_enabled; then return 0; fi
+    mkdir -p "$WEBROOT/cluster"
+    [ -f "$SUBLINKS_FILE" ] || : > "$SUBLINKS_FILE"
+    cp -f "$SUBLINKS_FILE" "$WEBROOT/cluster/sublinks" 2>/dev/null || : > "$WEBROOT/cluster/sublinks"
+    chmod 640 "$WEBROOT/cluster/sublinks" 2>/dev/null || true
     secure_web_files
 }
 
@@ -743,6 +970,7 @@ sub_refresh() {   # [профиль]
         mkdir -p "$WEBROOT/sub"
         regen_user_subscription "$1"
         write_slotpass_db
+        publish_sublinks
         secure_web_files
         sub_refresh_bg
         return 0
@@ -887,5 +1115,15 @@ write_sub_titles() {
     fi
     cat "$tmp" > "$CADDY_SUBTITLES"; chmod 644 "$CADDY_SUBTITLES" 2>/dev/null
     rm -f "$tmp"; return 0
+}
+
+# Пересобрать сниппет заголовков и перечитать Caddy, только если он изменился.
+# Одна функция на все места: link-add/link-del/set-limits/prune — иначе
+# какая-нибудь ручка снова забудет reload, и счётчики в подписке останутся
+# старыми (P-202).
+sub_titles_refresh() {
+    write_sub_titles >/dev/null 2>&1 || return 0
+    [ -f "$CADDYFILE" ] && systemctl reload caddy 2>/dev/null || true
+    return 0
 }
 

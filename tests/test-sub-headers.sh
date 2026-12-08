@@ -66,7 +66,7 @@ case "$(hval sub_info tokF)" in *'total=5368709120'*) ;; *) fail "недельн
 ann_d=$(hval sub_ann tokD); ann_f=$(hval sub_ann tokF); ann_a=$(hval sub_ann tokA)
 case "$ann_d" in *'Демо-доступ'*'500.0M'*' мин'*) ;; *) fail "анонс демо: $ann_d" ;; esac
 case "$ann_f" in *'Бесплатный тариф'*'300.0M'*'5.0G'*) ;; *) fail "анонс бесплатного: $ann_f" ;; esac
-case "$ann_a" in *'Тариф активен до'*'3.0M'*) ;; *) fail "анонс платного: $ann_a" ;; esac
+case "$ann_a" in *'Тариф до'*'Устройств: 1/1'*'ссылок: 1'*'семейных: 0'*'3.0M'*) ;; *) fail "анонс платного: $ann_a" ;; esac
 
 # «-» — анонс этому плану не показывать. Остальные планы не трогает.
 setting_set SUB_ANN_PAID '-'

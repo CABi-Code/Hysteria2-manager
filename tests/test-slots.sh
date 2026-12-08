@@ -160,12 +160,17 @@ printf '{"%s":0,"ann":3}\n' "$sid1" > "$API_STATE"
 printf '{"%s":9}\n' "$sid2" > "$API_STATE"
 "$AUTH_SCRIPT" "10.0.0.2:100" "ann:$p1" 0 >/dev/null || fail "чужой занятый слот перекрыл наш"
 
-# Порог настраивается: с SLOT_MAX_SESSIONS=2 одна сессия ещё не занятость.
-printf 'SLOT_REJECT=1\nSLOT_MAX_SESSIONS=2\n' > "$NODE_CONF"
+# Порог теперь у каждой ссылки свой (devices в sublinks.dat): закрепляем за
+# extra1 два устройства. Глобальный SLOT_MAX_SESSIONS оставлен только для
+# старых строк slotpass без per-link значения.
+set_user_limits ann 4 0 "" 0
+sub_link_set_devices ann "$extra1" 2 || fail "не удалось закрепить 2 устройства за ссылкой"
+write_slotpass_db
+printf 'SLOT_REJECT=1\n' > "$NODE_CONF"
 printf '{"%s":1}\n' "$sid1" > "$API_STATE"
-"$AUTH_SCRIPT" "10.0.0.2:100" "ann:$p1" 0 >/dev/null || fail "порог 2 не даёт пройти при одной сессии"
+"$AUTH_SCRIPT" "10.0.0.2:100" "ann:$p1" 0 >/dev/null || fail "две сессии ссылки не дают пройти при одной"
 printf '{"%s":2}\n' "$sid1" > "$API_STATE"
-"$AUTH_SCRIPT" "10.0.0.2:100" "ann:$p1" 0 >/dev/null 2>&1 && fail "порог 2 не сработал на двух сессиях"
+"$AUTH_SCRIPT" "10.0.0.2:100" "ann:$p1" 0 >/dev/null 2>&1 && fail "вторая сессия прошла при лимите ссылки 2"
 
 # API недоступен — пускаем (fail-open): аутентификация не падает из-за него.
 printf 'SLOT_REJECT=1\n' > "$NODE_CONF"

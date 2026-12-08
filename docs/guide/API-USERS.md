@@ -68,12 +68,20 @@ v2rayNG): это не аппарат, а «кто-то с таким прило�
 ```json
 {"username":"alice",
  "devices":[{"token":"tok…","url":"https://node.example.com/sub/tok…",
-             "primary":true,"last_ip":"203.0.113.7","last_seen":1785823993}],
- "used":1,"allowed":3,"can_add":true}
+             "primary":true,"devices":1,"tg_id":null,"kind":"owner",
+             "last_ip_hash":"h…","last_seen":1785823993}],
+ "used":1,"allowed":3,"limit":3,"allocated":1,"free":2,"family":0,
+ "can_add":true}
 ```
 
-`allowed` — сколько устройств оплачено (`0` = без персонального лимита),
-`can_add` — влезет ли ещё одно.
+- `allowed` — персональный лимит устройств (`0` = без персонального);
+- `limit` — эффективный потолок (при `allowed=0` — `SUB_LINKS_HARD_MAX`);
+- `allocated` — сколько устройств закреплено за ссылками, `free` — свободно;
+- `family` — сколько ссылок с участником/Telegram;
+- у каждой ссылки `devices` — закреплено устройств, `tg_id`/`kind` — кому и
+  какая (`owner`/`device`/`family`);
+- `last_ip_hash` — **хэш** адреса, не IP (P-176); `last_ip` оставлен алиасом
+  для совместимости. `last_seen` — из `slotlast.dat`, хранится 30 дней.
 
 ### GET /v1/users/{name}/ips — адреса пользователя (scope: read)
 
@@ -165,8 +173,15 @@ v2rayNG): это не аппарат, а «кто-то с таким прило�
 
 ### POST /v1/users/{name}/devices — новая ссылка-устройство (scope: users)
 
-Тела нет. Ответ: `token`, `devices` (тот же payload, что у GET).
-`409 links_exhausted` — лимит устройств исчерпан.
+Тело (всё опционально): `{"devices":1,"tg_id":123,"kind":"family"}`.
+`devices` — сколько устройств закрепить (1…1000), `tg_id` — Telegram
+участника, `kind` — `owner|device|family`. Ответ: `token`, `devices` (тот же
+payload, что у GET). `409 links_exhausted` — нет свободных устройств.
+
+### POST /v1/users/{name}/devices/{token} — параметры ссылки (scope: users)
+
+Тело: `{"devices":2}` и/или `{"tg_id":123,"kind":"family"}`. Меняет только
+переданные поля. `409 links_exhausted` — не влезает в свободные устройства.
 
 ### DELETE /v1/users/{name}/devices/{token} — снять ссылку (scope: users)
 
@@ -274,13 +289,18 @@ curl -X POST -H "$H" "$BASE/v1/users/alice/disable"
 ### POST /v1/users/{name}/limits — лимиты (scope: users)
 
 `devices` (0 = глобальный лимит пула), `rate_mbps` (0 = без личного тарифа
-скорости). Непереданные поля сохраняют текущее значение; `hardcheck` через API
-не меняется (только в меню).
+скорости), `mode` — `set` (по умолчанию, можно понизить) или `raise` (только
+поднять, не понижая ручной лимит). Непереданные поля сохраняют текущее
+значение; `hardcheck` через API не меняется (только в меню).
 
 ```bash
 curl -X POST -H "$H" -H 'Content-Type: application/json' \
-     -d '{"devices":5,"rate_mbps":300}' "$BASE/v1/users/alice/limits"
+     -d '{"devices":5,"rate_mbps":300,"mode":"raise"}' "$BASE/v1/users/alice/limits"
 ```
+
+`mode=raise` — то, что делает покупка/грант: подарок админа не исчезает от
+покупки тарифа с меньшим числом устройств. Понижает только явная продажа
+(`mode=set`).
 
 > Вызов небыстрый — на ноде это ~5,5 с ([P-77](../issues/OPS.md#p-77)). Держите
 > таймаут с запасом.

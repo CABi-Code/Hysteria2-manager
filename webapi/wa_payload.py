@@ -50,6 +50,53 @@ def sub_tokens(user):
     return tokens
 
 
+LINK_HARD_MAX = 20   # как SUB_LINKS_HARD_MAX в lib/config.sh
+
+
+def sublink_meta(user, token):
+    """Параметры одной ссылки: devices/tg_id/kind. Нет строки — дефолт 1.
+
+    Формат файла: user|token|devices|tg_id|kind|ts. Tombstone (kind=deleted)
+    означает, что ссылка снята; devices у него не считается.
+    """
+    for r in pipe_rows(data_path("sublinks.dat"), 6):
+        if r[0] == user and r[1] == token:
+            devices = int(r[2]) if r[2].isdigit() else 1
+            return {"devices": max(1, devices), "tg_id": r[3] or None,
+                    "kind": r[4] or "device", "ts": int(r[5]) if r[5].isdigit() else 0}
+    return {"devices": 1, "tg_id": None, "kind": "device", "ts": 0}
+
+
+def sub_links_summary(user):
+    """Одна сводка для /api/me и карточек устройств.
+
+    used — сколько ссылок; allowed — персональный лимит (0 = без личного);
+    limit — эффективный потолок; allocated — сколько устройств закреплено;
+    free — сколько ещё можно закрепить; family — ссылок с участником.
+    """
+    tokens = [t for t in sub_tokens(user) if sublink_meta(user, t)["kind"] != "deleted"]
+    limits = user_limits(user)
+    allowed = int(limits.get("devices") or 0)
+    limit = allowed if allowed > 0 else LINK_HARD_MAX
+    allocated = 0
+    family = 0
+    for t in tokens:
+        m = sublink_meta(user, t)
+        if m["kind"] == "deleted":
+            continue
+        allocated += m["devices"]
+        if m["kind"] == "family" or m["tg_id"]:
+            family += 1
+    return {
+        "used": len(tokens),
+        "allowed": allowed,
+        "limit": limit,
+        "allocated": allocated,
+        "free": max(0, limit - allocated),
+        "family": family,
+    }
+
+
 def served_tokens(user):
     """ВСЕ токены, по которым наша нода отдаёт подписку этого юзера.
 
@@ -162,6 +209,10 @@ def user_payload(user):
         "days_left": days_left(expiry),
         "unlimited": expiry is None,
         "limits": limits,
+        # Ссылки-устройства: сколько создано, сколько устройств закреплено,
+        # сколько свободно и сколько семейных. Кабинет рисует по этому кружки
+        # и подписи, чтобы «5 устройств» и «3 ссылки» больше не путались.
+        "links": sub_links_summary(user),
         "traffic": {
             "tx_bytes": ltx + ptx,
             "rx_bytes": lrx + prx,

@@ -58,6 +58,9 @@ install_auth_script() {
         echo "MAP=\"${AUTHMAP_FILE}\""
         echo "SLOTS=\"${SLOTPASS_DB}\""
         echo "SLOTMAP=\"${SLOTMAP_FILE}\""
+        echo "SLOTLAST=\"${SLOTLAST_FILE}\""
+        echo "SUBTOKENS=\"${SUBTOKENS_DB}\""
+        echo "SUBLINKS=\"${SUBLINKS_FILE}\""
         echo "RAWMAP=\"${RAW_AUTHMAP}\""
         echo "IPHASH=\"${IPHASH_PY}\""
         echo "IPSALT=\"${IP_SALT_FILE}\""
@@ -87,6 +90,7 @@ addr="$1"; ip="${addr%:*}"; ip="${ip#[}"; ip="${ip%]}"   # убрать :port и
 
 slot="-"    # каким кредом пришли: «-» = базовый пароль юзера, иначе токен ссылки
 id="$user"  # что увидит движок: имя юзера или id слота (см. ниже)
+maxs=""     # сколько устройств закреплено за этой ссылкой (SLOT_REJECT)
 # Сравнение СТРОК, а не чисел: awk считает «0123» и «123» одним числом, и
 # числовое имя профиля совпадало бы с чужим (P-195). ($1 "") запрещает
 # numeric-сравнение; length($1) уже даёт длину строки.
@@ -104,7 +108,18 @@ awk -F: -v u="$user" -v p="$pass" '
     slot=$(printf '%s' "$line" | cut -d'|' -f3)
     id=$(printf '%s' "$line" | cut -d'|' -f4)
     [ -n "$id" ] || id="$user"
+    maxs=$(printf '%s' "$line" | cut -d'|' -f5)
 }
+# Основная ссылка: её devices лежат в sublinks.dat у первого токена юзера.
+# Отдельной строки в slotpass для базового пароля нет — auth и так знает, что
+# он подошёл, а лимит нужен только для SLOT_REJECT.
+if [ "$slot" = "-" ]; then
+    ptok=$(awk -F: -v u="$user" '($1 "")==(u ""){print $2; exit}' "$SUBTOKENS" 2>/dev/null)
+    if [ -n "$ptok" ] && [ -r "$SUBLINKS" ]; then
+        maxs=$(awk -F'|' -v u="$user" -v t="$ptok" '($1 "")==(u "") && ($2 "")==(t ""){print $3; exit}' "$SUBLINKS" 2>/dev/null)
+    fi
+fi
+[[ "$maxs" =~ ^[0-9]+$ ]] && [ "$maxs" -ge 1 ] || maxs=1
 
 # Сетевой профиль: сервер или протокол могли быть выключены админом/клиентом.
 # Проверка ДО слотов и записи статистики: отказ здесь — это не «лимит», а
@@ -175,8 +190,13 @@ fi
 # QUIC), и всё это время своё же устройство переподключиться не может. Замерено:
 # сессия числилась живой ~25 с, дальше вход открывался сам.
 if grep -q '^SLOT_REJECT=1' "$NODECONF" 2>/dev/null && [ -r "$APISECRET" ]; then
-    maxs=$(sed -n 's/^SLOT_MAX_SESSIONS=\([0-9]\+\).*/\1/p' "$NODECONF" 2>/dev/null | head -1)
-    [ -n "$maxs" ] || maxs=1
+    # maxs пришёл из параметров конкретной ссылки (sub_links: devices).
+    # Глобальный SLOT_MAX_SESSIONS оставлен только как аварийный фолбэк для
+    # старых строк slotpass без пятого поля.
+    if [ -z "$maxs" ]; then
+        maxs=$(sed -n 's/^SLOT_MAX_SESSIONS=\([0-9]\+\).*/\1/p' "$NODECONF" 2>/dev/null | head -1)
+        [ -n "$maxs" ] || maxs=1
+    fi
     secret=$(cat "$APISECRET" 2>/dev/null)
     # Разбираем {"user":2,"user.ab12cd34":1} без jq: он стоит ~100 мс на запуск,
     # а это вызов на КАЖДОЕ подключение. Ключ сравниваем целиком — в id есть и
@@ -202,6 +222,9 @@ if [ -n "$ip" ]; then
     [ -n "$RAWMAP" ] && printf '%s|%s|%s\n' "$user" "$rawip" "$now" >> "$RAWMAP" 2>/dev/null
 fi
 [ -n "$ip" ] && printf '%s|%s|%s|%s\n' "$user" "$slot" "$ip" "$now" >> "$SLOTMAP" 2>/dev/null
+# Когда слот занимали в последний раз — без адреса. slotmap.dat чистится через
+# 6 часов (там хэш адреса), а кабинету нужна дата «подключалось 12 марта».
+[ -n "$slot" ] && printf '%s|%s|%s\n' "$user" "$slot" "$now" >> "$SLOTLAST" 2>/dev/null
 
 # Маппинг user→хэш адреса: из него онлайн берёт адреса Hysteria-сессий (счёт
 # устройств). Один короткий append на подключение (строка < PIPE_BUF → атомарна),

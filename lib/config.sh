@@ -125,8 +125,17 @@ CLUSTER_REMOVED_FILE="$DATA_DIR/cluster.removed"
 # старый общий секрет, синхронизация не идёт. Снимается только новым join.
 CLUSTER_KICK_FILE="$DATA_DIR/cluster.kicked"
 SUBTOKENS_DB="$DATA_DIR/subtokens.db"      # «user:token» — секрет подписки юзера
-SLOTPASS_DB="$DATA_DIR/slotpass.db"        # «user|пароль|токен» — пароль слота (ссылки подписки)
+# Параметры ссылки: «user|token|devices|tg_id|kind|ts». devices — сколько
+# устройств закреплено за ссылкой, tg_id — кому она выдана (пусто — никому),
+# kind — owner|device|family, ts — LWW для кластера. Отдельный файл, чтобы не
+# менять формат subtokens.db, который читают все ноды и Web API.
+SUBLINKS_FILE="$DATA_DIR/sublinks.dat"
+# Сколько ссылок разрешено, когда у юзера devices=0 («без персонального
+# лимита»). Без потолка токены/файлы/Caddy-карта растут без предела.
+SUB_LINKS_HARD_MAX="${SUB_LINKS_HARD_MAX:-20}"
+SLOTPASS_DB="$DATA_DIR/slotpass.db"        # «user|пароль|токен|id|max_sessions» — пароль слота (ссылки подписки)
 SLOTMAP_FILE="$DATA_DIR/slotmap.dat"       # «user|слот|ip|ts» — кто занял слот (пишет auth-скрипт)
+SLOTLAST_FILE="$DATA_DIR/slotlast.dat"     # «user|слот|ts» — когда слот занимали последний раз (без адреса)
 CLUSTER_USERS_FILE="$DATA_DIR/cluster_users"    # имена «кластерных» юзеров
 # Жизненный цикл кластерного юзера как ТОЧКА ПРАВДЫ (last-write-wins по ts):
 # строки «user|state|ts», state ∈ active|disabled|deleted. Нода, на которой

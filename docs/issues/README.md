@@ -32,6 +32,7 @@
 | [PROTOCOLS.md](PROTOCOLS.md) | Движки, их API, учёт трафика и онлайна по протоколам | 13 | [CLOSED](PROTOCOLS-CLOSED.md) — 10 |
 | [CLUSTER.md](CLUSTER.md) | Обмен между нодами, жизненный цикл профиля, подписка | 13 | [CLOSED-1](CLUSTER-CLOSED-1.md), [CLOSED-2](CLUSTER-CLOSED-2.md) — 17 |
 | [LIMITS.md](LIMITS.md) | Лимит устройств, жёсткая проверка, анти-абуз, скорость | 5 | [CLOSED](LIMITS-CLOSED.md) — 12 |
+| [LINKS.md](LINKS.md) | Ссылки подписки, `devices` у ссылки, отзыв, семейные ссылки | 2 | — |
 | [BILLING.md](BILLING.md) | Оплаты, тарифы, разделение ролей издателя и оператора | 2 | в том же файле — 4 |
 | [OPS.md](OPS.md) | Гонки кронов, отдача данных наружу, мелочи | 17 | [CLOSED-1](OPS-CLOSED-1.md), [CLOSED-2](OPS-CLOSED-2.md) — 28 |
 
@@ -54,6 +55,8 @@
 | [P-168](PROTOCOLS.md#p-168) | Hysteria на одном UDP-порту без hopping (маскарад закрыт) | `lib/perf.sh` | [protocols](PROTOCOLS.md) | 🟡 |
 | [P-171](PROTOCOLS.md#p-171) | Hysteria на мобильной сети: сессия умирает через ~30 с, переподключения без конца | `lib/protocols.sh` | [protocols](PROTOCOLS.md) | 🟡 |
 | [P-172](LIMITS.md#p-172) | Кик «2 устройства» при одном известном адресе — после P-163 | `lib/publish.sh` | [limits](LIMITS.md) | 🟡 |
+| [P-203](LINKS.md#p-203) | `SLOT_REJECT` обходится второй нодой: локальный `/online` и локальный флаг | `lib/migration.sh` | [links](LINKS.md) | 🟡 |
+| [P-208](LINKS.md#p-208) | Ссылку, выданную другой нодой, нельзя удалить из кабинета | `lib/sub_links.sh` | [links](LINKS.md) | 🟡 |
 | [P-173](PROTOCOLS.md#p-173) | `geoip:ru` режет anycast-адрес зарубежного CDN | `lib/rublock.sh` | [protocols](PROTOCOLS.md) | 🟡 |
 | [P-170](PROTOCOLS.md#p-170) | Все ноды — поддомены одного домена сервиса; вход и выход на одном адресе | — | [protocols](PROTOCOLS.md) | 🟡 |
 | [P-147](OPS.md#p-147) | Все ноды кластера в одной подсети одного хостера, доступность из РФ никто не меряет | — | [ops](OPS.md) | 🟡 |
@@ -178,7 +181,7 @@
 | [P-197](OPS.md#p-197) | `get_ip` отдавал что угодно (HTML, IPv6, ошибку) | `lib/config.sh` | [ops](OPS.md) | ✅ |
 | [P-198](LIMITS.md#p-198) | Лимит устройств рвал связь каждый час: висящая сессия считалась вторым устройством | `lib/devlimits.sh`, `lib/antiabuse.sh` | [limits](LIMITS.md) | ✅ |
 
-Следующий свободный номер — **P-202**.
+Следующий свободный номер — **P-211**.
 
 Номера **P-74** и **P-75** выданы задним числом: обе линии — `main` и
 `integration-multiprotocol` — независимо заняли `P-52` и `P-53` под разные

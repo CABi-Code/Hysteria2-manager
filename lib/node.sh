@@ -153,8 +153,8 @@ sub_ann_free() { _ann_or_default "$(node_get SUB_ANN_FREE)" \
 # Аргумент «noexp» — у юзера нет срока (бессрочный доступ): дефолтный текст про
 # дату в этом случае читался бы как «активен до без срока».
 sub_ann_paid() {   # [noexp]
-    local d='Тариф активен до {expire} (осталось {left}). Устройств: {devices}. Израсходовано {used}.'
-    [ -n "${1:-}" ] && d='Доступ без ограничения по сроку. Устройств: {devices}. Израсходовано {used}.'
+    local d='Тариф до {expire} (осталось {left}). Устройств: {allocated}/{devices}, ссылок: {links} (семейных: {family}). Израсходовано {used}.'
+    [ -n "${1:-}" ] && d='Бессрочный доступ. Устройств: {allocated}/{devices}, ссылок: {links} (семейных: {family}). Израсходовано {used}.'
     _ann_or_default "$(node_get SUB_ANN_PAID)" "$d"
 }
 # Произвольные заголовки подписки одной строкой: «имя: значение|имя: значение».
@@ -220,7 +220,8 @@ render_title() { local t; t=$(plan_apply_ph "$(_render_ph "$(sub_title)" "$1")" 
 # вызовом awk (в regen эти функции зовутся на каждого юзера).
 _plan_has_ph() {   # tmpl
     case "$1" in
-        *'{plan}'*|*'{expire}'*|*'{left}'*|*'{used}'*|*'{total}'*|*'{devices}'*|*'{rate}'*) return 0 ;;
+        *'{plan}'*|*'{expire}'*|*'{left}'*|*'{used}'*|*'{total}'*|*'{devices}'*|*'{rate}'*|\
+        *'{links}'*|*'{allocated}'*|*'{free}'*|*'{family}'*) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -293,6 +294,16 @@ plan_apply_ph() {   # text user -> text
         || t=${t//\{total\}/без лимита}
     t=${t//\{devices\}/$(get_user_devices "$user" 2>/dev/null)}
     t=${t//\{rate\}/$(get_user_rate "$user" 2>/dev/null)}
+    # Счётчики ссылок — из той же сводки, что TUI и API. Пустой user — это
+    # default-значение заголовка для чужого токена, считать нечего.
+    if [ -n "$user" ] && declare -F sub_links_summary >/dev/null 2>&1; then
+        local _used _quota _limit _alloc _free _fam
+        IFS='|' read -r _used _quota _limit _alloc _free _fam <<< "$(sub_links_summary "$user")"
+        t=${t//\{links\}/$_used}
+        t=${t//\{allocated\}/$_alloc}
+        t=${t//\{free\}/$_free}
+        t=${t//\{family\}/$_fam}
+    fi
     printf '%s' "$t"
 }
 

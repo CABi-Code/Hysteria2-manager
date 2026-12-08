@@ -70,6 +70,8 @@ Xray, sing-box — чужие бинарники, менеджер пишет и
 | `stats.dat`, `speed.dat`, `rates.dat`, `activity.dat` | `user\|…` | трафик, скорость, активность |
 | `ips.dat`, `subips.dat`, `subapps.dat` | `ключ\|хэш_адреса\|…` | адреса только **хэшем** (P-176) |
 | `subtokens.db` | `user:token` | токены подписки; первая строка юзера — основной |
+| `sublinks.dat` | `user\|token\|devices\|tg_id\|kind\|ts` | параметры ссылки: сколько устройств закреплено, кому выдана |
+| `slotlast.dat` | `user\|слот\|ts` | когда слот занимали; без адреса, 30 дней |
 | `cluster.conf`, `cluster.secret` | `имя\|хост`, секрет | реестр пиров и общий секрет |
 | `cluster_state.dat` | `user\|active/disabled/deleted\|ts` | точка правды жизненного цикла (LWW по ts) |
 | `cluster_users` | имя на строку | ростер: профили, живущие на всех нодах |

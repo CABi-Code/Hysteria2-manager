@@ -420,17 +420,19 @@ def network_payload(user):
 
 
 def devices_payload(user):
-    """Устройства = ссылки подписки: у каждой свой пароль и свой слот в движке
-    (см. hy2-manager/docs/guide/SLOTS.md). Основную ссылку снять нельзя —
-    она всегда остаётся рабочей подпиской юзера."""
+    """Устройства = ссылки подписки: у каждой свой пароль, свой слот в движке и
+    своё число закреплённых устройств (см. guide/SLOTS.md, guide/SUB-LINKS.md).
+    Основную ссылку снять нельзя — она всегда остаётся рабочей подпиской."""
     active, disabled = user_exists(user)
     if not active and not disabled:
         return None
     node = read_kv(data_path("node.conf"))
     host = node.get("NODE_HOST")
-    tokens = sub_tokens(user)
+    tokens = [t for t in sub_tokens(user) if sublink_meta(user, t)["kind"] != "deleted"]
     primary = tokens[0] if tokens else None
-    # Последний адрес и время по слоту — их пишет сам auth-скрипт (slotmap.dat).
+    # Последний адрес по слоту — slotmap.dat (хэш, 6 часов). Когда слот занимали
+    # последний раз — slotlast.dat (без адреса, 30 дней): иначе устройство,
+    # подключённое утром, после обеда выглядело «ещё не подключалось».
     seen = {}
     try:
         with open(data_path("slotmap.dat"), encoding="utf-8", errors="replace") as f:
@@ -440,24 +442,45 @@ def devices_payload(user):
                     seen[p[1]] = {"ip": p[2], "ts": int(p[3]) if p[3].isdigit() else 0}
     except OSError:
         pass
-    limits = user_limits(user)
+    seen_last = {}
+    try:
+        with open(data_path("slotlast.dat"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                p = line.rstrip("\n").split("|")
+                if len(p) >= 3 and p[0] == user:
+                    ts = int(p[2]) if p[2].isdigit() else 0
+                    seen_last[p[1]] = max(seen_last.get(p[1], 0), ts)
+    except OSError:
+        pass
+    summary = sub_links_summary(user)
     devices = []
     for t in tokens:
         last = seen.get(t) or (seen.get("-") if t == primary else None) or {}
+        lastseen = seen_last.get(t) or (seen_last.get("-") if t == primary else 0)
+        meta = sublink_meta(user, t)
         devices.append({
             "token": t,
             "url": f"https://{host}/sub/{t}" if host else None,
             "primary": t == primary,
+            # Сколько устройств закреплено за этой ссылкой и кому она выдана.
+            "devices": meta["devices"],
+            "tg_id": meta["tg_id"],
+            "kind": meta["kind"],
+            # last_ip оставлен для совместимости; это ХЭШ адреса, не IP (P-176).
             "last_ip": last.get("ip"),
-            "last_seen": last.get("ts") or None,
+            "last_ip_hash": last.get("ip"),
+            "last_seen": lastseen or last.get("ts") or None,
         })
-    allowed = limits.get("devices") or 0
     return {
         "username": user,
         "devices": devices,
-        "used": len(devices),
-        "allowed": allowed,          # 0 = без персонального лимита
-        "can_add": bool(allowed <= 0 or len(devices) < allowed),
+        "used": summary["used"],
+        "allowed": summary["allowed"],          # 0 = без персонального лимита
+        "limit": summary["limit"],
+        "allocated": summary["allocated"],
+        "free": summary["free"],
+        "family": summary["family"],
+        "can_add": summary["free"] > 0,
     }
 
 

@@ -27,6 +27,10 @@ AUTHMAP_RETENTION_DAYS="${AUTHMAP_RETENTION_DAYS:-2}"
 # чинится тем же способом. Держим короче: для решения «слот занят» нужна только
 # последняя запись, а история тут ни на что не влияет.
 SLOTMAP_RETENTION_HOURS="${SLOTMAP_RETENTION_HOURS:-6}"
+# Последняя активность слота — без адреса, поэтому её можно держать дольше:
+# кабинет показывает «подключалось 12 марта», а не «ещё не подключалось» через
+# шесть часов после первого входа.
+SLOTLAST_RETENTION_DAYS="${SLOTLAST_RETENTION_DAYS:-30}"
 
 # Сколько живёт системный журнал ноды (P-79). Не косметика и не место на диске:
 # ядро Hysteria пишет в него «client connected {addr, id}» — связку «адрес ↔ имя
@@ -294,6 +298,22 @@ slotmap_trim() {
         [ -n "$owner" ] && chown "${owner}:${group}" "$SLOTMAP_FILE" 2>/dev/null
     fi
     chmod 644 "$SLOTMAP_FILE" 2>/dev/null
+}
+
+slotlast_trim() {
+    [ -s "$SLOTLAST_FILE" ] || return 0
+    local cut tmp owner group
+    cut=$(( $(date +%s) - SLOTLAST_RETENTION_DAYS * 86400 ))
+    awk -F'|' -v cut="$cut" 'NF>=3 && $3+0 < cut { found=1; exit } END { exit(found?0:1) }' \
+        "$SLOTLAST_FILE" || return 0
+    tmp="${SLOTLAST_FILE}.tmp.$BASHPID"
+    awk -F'|' -v cut="$cut" 'NF>=3 && $1!="" && $3+0 >= cut' "$SLOTLAST_FILE" > "$tmp" \
+        && mv "$tmp" "$SLOTLAST_FILE" 2>/dev/null || { rm -f "$tmp"; return 0; }
+    if declare -F service_identity >/dev/null 2>&1; then
+        read -r owner group < <(service_identity)
+        [ -n "$owner" ] && chown "${owner}:${group}" "$SLOTLAST_FILE" 2>/dev/null
+    fi
+    chmod 644 "$SLOTLAST_FILE" 2>/dev/null
 }
 
 authmap_trim() {

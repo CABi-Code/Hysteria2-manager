@@ -53,6 +53,10 @@ secure_auth_files() {
     touch "$SLOTMAP_FILE" 2>/dev/null || true
     chown "${owner}:${group}" "$SLOTMAP_FILE" 2>/dev/null || true
     chmod 644 "$SLOTMAP_FILE" 2>/dev/null || true
+    # Последняя активность слота (без адреса) — дописывает тот же auth-скрипт.
+    touch "$SLOTLAST_FILE" 2>/dev/null || true
+    chown "${owner}:${group}" "$SLOTLAST_FILE" 2>/dev/null || true
+    chmod 644 "$SLOTLAST_FILE" 2>/dev/null || true
     # Секрет API читает скрипт аутентификации: он спрашивает у движка живые
     # сессии слота (guide/SLOTS.md §5). Процесс hysteria и так владелец этого
     # API, так что доступ его же группе ничего нового не открывает.

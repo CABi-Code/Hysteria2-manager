@@ -98,6 +98,9 @@ ROUTES = [
     ("POST", re.compile(r"^/v1/users/([^/]+)/prefer$"), "users", "h_prefer"),
     ("POST", re.compile(r"^/v1/users/([^/]+)/reset-subscription$"), "users", "h_reset_sub"),
     ("POST", re.compile(r"^/v1/users/([^/]+)/devices$"), "users", "h_device_add"),
+    # Параметры существующей ссылки: devices/tg_id/kind (POST, а не PATCH:
+    # HTTP-демон не объявляет do_PATCH, а путь с токеном уже занят DELETE).
+    ("POST", re.compile(r"^/v1/users/([^/]+)/devices/([^/]+)$"), "users", "h_device_set"),
     ("DELETE", re.compile(r"^/v1/users/([^/]+)/devices/([^/]+)$"), "users", "h_device_del"),
     ("POST", re.compile(r"^/v1/demo$"), "users", "h_demo"),
     # Состояние выданного демо: живёт в demos.db и ПЕРЕЖИВАЕТ удаление юзера
@@ -551,9 +554,48 @@ class Handler(BaseHTTPRequestHandler):
         # Новая ссылка-устройство: свой пароль и свой слот в движке
         # (hy2-manager/docs/guide/SLOTS.md). Лимит — по числу устройств юзера,
         # его держит сам менеджер (sub_link_add), здесь не дублируем.
+        # devices/tg_id/kind — параметры ссылки (guide/SUB-LINKS.md).
         user = need_username(name)
-        res = self.dispatch("link-add", user)
+        devices = self.body.get("devices", 1)
+        if not (is_int(devices) and 1 <= devices <= 1000):
+            raise ApiError(400, "invalid_devices", "devices: целое 1..1000")
+        tg_id = self.body.get("tg_id", "")
+        if tg_id in (None, ""):
+            tg_id = ""
+        elif not (is_int(tg_id) and tg_id > 0):
+            raise ApiError(400, "invalid_tg_id", "tg_id: целое > 0 или пусто")
+        kind = self.body.get("kind", "device")
+        if kind not in ("owner", "device", "family"):
+            raise ApiError(400, "invalid_kind", "kind: owner|device|family")
+        res = self.dispatch("link-add", user, str(devices), str(tg_id), kind)
         return {"username": user, "token": res.get("token"),
+                "devices": devices_payload(user)}
+
+    def h_device_set(self, name, token):
+        """Изменить devices/tg_id/kind существующей ссылки."""
+        user = need_username(name)
+        devices = self.body.get("devices", None)
+        if devices is not None and not (is_int(devices) and 1 <= devices <= 1000):
+            raise ApiError(400, "invalid_devices", "devices: целое 1..1000")
+        tg_id = self.body.get("tg_id", None)
+        if tg_id is not None and tg_id != "" and not (is_int(tg_id) and tg_id > 0):
+            raise ApiError(400, "invalid_tg_id", "tg_id: целое > 0 или пусто")
+        kind = self.body.get("kind", None)
+        if kind is not None and kind not in ("owner", "device", "family"):
+            raise ApiError(400, "invalid_kind", "kind: owner|device|family")
+        args = [user, token]
+        if devices is not None:
+            args.append(str(devices))
+        elif tg_id is not None or kind is not None:
+            args.append("")   # devices не меняем
+        if tg_id is not None:
+            args.append(str(tg_id))
+        elif kind is not None:
+            args.append("")
+        if kind is not None:
+            args.append(kind)
+        self.dispatch("link-set", *args)
+        return {"username": user, "token": token,
                 "devices": devices_payload(user)}
 
     def h_device_del(self, name, token):
@@ -644,11 +686,14 @@ class Handler(BaseHTTPRequestHandler):
         current = user_limits(user)
         devices = self.body.get("devices", current["devices"])
         rate = self.body.get("rate_mbps", current["rate_mbps"])
+        mode = self.body.get("mode", "set")
         if not (is_int(devices) and 0 <= devices <= 1000):
             raise ApiError(400, "invalid_devices", "devices: целое 0..1000")
         if not (is_int(rate) and 0 <= rate <= 100000):
             raise ApiError(400, "invalid_rate", "rate_mbps: целое 0..100000")
-        self.dispatch("set-limits", user, str(devices), str(rate))
+        if mode not in ("set", "raise"):
+            raise ApiError(400, "invalid_mode", "mode: set|raise")
+        self.dispatch("set-limits", user, str(devices), str(rate), mode)
         return {"username": user, "limits": user_limits(user)}
 
     def h_prefer(self, name):
