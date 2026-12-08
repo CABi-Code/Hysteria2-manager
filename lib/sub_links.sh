@@ -885,6 +885,7 @@ _subs_inputs_changed() {
 regen_subscriptions() {
     sub_enabled || return 0
     mkdir -p "$WEBROOT/sub"
+    secure_sub_files
     # {online} в шаблоне подписи/названия — обновляем онлайн ЭТОЙ ноды
     # (CACHED_ONLINE), его печём в свои ключи. Онлайн чужих нод приходит уже
     # испечённым в их манифестах (их обновляет cluster_online_sync).
@@ -950,6 +951,7 @@ publish_sublinks() {
     if declare -F sub_enabled >/dev/null 2>&1 && ! sub_enabled; then return 0; fi
     mkdir -p "$WEBROOT/cluster"
     [ -f "$SUBLINKS_FILE" ] || : > "$SUBLINKS_FILE"
+    chmod 600 "$SUBLINKS_FILE" 2>/dev/null || true
     cp -f "$SUBLINKS_FILE" "$WEBROOT/cluster/sublinks" 2>/dev/null || : > "$WEBROOT/cluster/sublinks"
     chmod 640 "$WEBROOT/cluster/sublinks" 2>/dev/null || true
     secure_web_files
