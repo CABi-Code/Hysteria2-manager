@@ -489,8 +489,8 @@ sub_link_add() {   # user [devices] [tg_id] [kind] -> token | ""
 # менять можно: это единственный способ отдать владельцу два своих аппарата.
 sub_link_set_meta() {   # user token [devices] [tg_id] [kind]
     local user="$1" token="$2" devices="${3:-}" tg="${4:-}" kind="${5:-}"
-    [ -n "$token" ] || return 1
-    sub_tokens_all "$user" | grep -qxF "$token" || return 1
+    [ -n "$token" ] || return 2
+    sub_tokens_all "$user" | grep -qxF "$token" || return 2
     local old m
     m=$(sub_link_meta_get "$user" "$token")
     IFS='|' read -r old _ _ _ <<< "$m"

@@ -539,8 +539,12 @@ case "$verb" in
         fi
         db_user_exists "$1" || fail 2 user_not_found "пользователь не найден"
         take_lock
-        sub_link_set_meta "$1" "$2" "$_ldev" "$_ltg" "$_lkind" \
-            || fail 3 links_exhausted "не влезает в свободные устройства или ссылка не найдена"
+        sub_link_set_meta "$1" "$2" "$_ldev" "$_ltg" "$_lkind"
+        case $? in
+            0) : ;;
+            2) fail 2 link_not_found "ссылка не найдена" ;;
+            *) fail 3 links_exhausted "не влезает в свободные устройства" ;;
+        esac
         write_slotpass_db >/dev/null 2>&1 || true
         publish_subtokens >/dev/null 2>&1 || true
         sub_titles_refresh
