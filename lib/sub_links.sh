@@ -861,11 +861,11 @@ _subs_inputs_changed() {
     local sig prev=""
     sig=$( { node_online_count
              cat "$USERS_DB" "$DISABLED_FILE" "$NODE_CONF" "${PROTO_CONF:-/dev/null}" \
-                 "$SUBTOKENS_DB" "$CLUSTER_STATE_FILE" "$DEMOS_DB" \
+                 "$SUBTOKENS_DB" "$SUBLINKS_FILE" "$CLUSTER_STATE_FILE" "$DEMOS_DB" \
                  "$USERLIMITS_FILE" "$NETACCESS_FILE" "$NETPROFILE_FILE" \
                  "$NETSLOTS_FILE" "$NETPROXY_FILE" "$NETPROXY_DIRECT_FILE" \
                  "$NETORDER_FILE" "$SERVER_ACCESS_FILE" 2>/dev/null
-             cat "$PEERS_DIR"/*.manifest "$PEERS_DIR"/*.subtokens 2>/dev/null
+             cat "$PEERS_DIR"/*.manifest "$PEERS_DIR"/*.subtokens "$PEERS_DIR"/*.sublinks 2>/dev/null
              cat "$PEERS_DIR"/*.netaccess "$PEERS_DIR"/*.netprofile \
                  "$PEERS_DIR"/*.netslots "$PEERS_DIR"/*.netproxy \
                  "$PEERS_DIR"/*.netproxydirect "$PEERS_DIR"/*.netorder \
